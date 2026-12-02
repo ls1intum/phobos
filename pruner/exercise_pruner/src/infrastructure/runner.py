@@ -358,7 +358,7 @@ def phobos_argv(configs: tuple[pathlib.Path, ...], shape: RunShape, exercise: Ex
 
 
 def run_layers(exercise: Exercise, policy: cfgfile.Policy, shape: RunShape,
-               environment: Environment = Environment()) -> RunResult:  # noqa: B008
+               environment: Environment = Environment()) -> RunResult:
     """One run through phobos.sh under the candidate policy, in the given shape (A.6.4).
 
     Raises PrunerDefect when render or the gate refuses the candidate, when the run ends with a Phobos
@@ -402,7 +402,7 @@ def run_configured(exercise: Exercise, configs: tuple[pathlib.Path, ...], shape:
                      trace=trace, samples=executed.samples, wall_seconds=executed.seconds, log_path=log_path)
 
 
-def run_direct(exercise: Exercise, environment: Environment = Environment()) -> RunResult:  # noqa: B008
+def run_direct(exercise: Exercise, environment: Environment = Environment()) -> RunResult:
     """One run of the build script without Phobos, in the same working directory: the baseline."""
     log_path = log_paths(environment, "direct")[0]
     workdir = restore(exercise, environment)
@@ -413,7 +413,7 @@ def run_direct(exercise: Exercise, environment: Environment = Environment()) -> 
                      log_path=log_path)
 
 
-def run_reference(exercise: Exercise, environment: Environment = Environment()) -> RunResult:  # noqa: B008
+def run_reference(exercise: Exercise, environment: Environment = Environment()) -> RunResult:
     """The baseline run of A.6.4: unsandboxed, or for an exercise with declared hosts, layered and limited to them.
 
     An exercise that declares hosts is run under the permissive policy, whose only external rules are
