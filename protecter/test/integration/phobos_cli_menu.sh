@@ -211,9 +211,9 @@ menu --dry-run -- "0|" "5|"
 check "Esc in the main menu ends the menu with 0" 0 "${STATUS}"
 if grep -q '^COMMAND$' <<<"${OUT}"; then bad "and starts nothing" "${OUT}"; else ok "and starts nothing"; fi
 check "two boxes were shown, the welcome and the main menu" 2 "$(wc -l < "${DIALOG_LOG}" | tr -d ' ')"
-if head -1 "${DIALOG_LOG}" | grep -q -- '--msgbox' && sed -n 2p "${DIALOG_LOG}" | grep -q -- '--menu'; then ok "in that order"; else bad "in that order" "$(cat "${DIALOG_LOG}")"; fi
-if head -1 "${DIALOG_LOG}" | grep -qF -- '- the files it may read or change\n- the hosts it may reach\n- how long and how large it may run'; then ok "the welcome lists what a policy allows"; else bad "the welcome lists what a policy allows" "$(head -1 "${DIALOG_LOG}")"; fi
-if head -1 "${DIALOG_LOG}" | grep -qF '\n1 Run a command' && head -1 "${DIALOG_LOG}" | grep -qF '\n2 Write a new policy' && head -1 "${DIALOG_LOG}" | grep -qF '\n3 Record your own reference program' && head -1 "${DIALOG_LOG}" | grep -qF '\n4 Derive a policy from vetted past submissions'; then ok "and names the four ways through the main menu"; else bad "and names the four ways through the main menu" "$(head -1 "${DIALOG_LOG}")"; fi
+if grep -q -- '--msgbox' < <(head -1 "${DIALOG_LOG}") && grep -q -- '--menu' < <(sed -n 2p "${DIALOG_LOG}"); then ok "in that order"; else bad "in that order" "$(cat "${DIALOG_LOG}")"; fi
+if grep -qF -- '- the files it may read or change\n- the hosts it may reach\n- how long and how large it may run' < <(head -1 "${DIALOG_LOG}"); then ok "the welcome lists what a policy allows"; else bad "the welcome lists what a policy allows" "$(head -1 "${DIALOG_LOG}")"; fi
+if grep -qF '\n1 Run a command' < <(head -1 "${DIALOG_LOG}") && grep -qF '\n2 Write a new policy' < <(head -1 "${DIALOG_LOG}") && grep -qF '\n3 Record your own reference program' < <(head -1 "${DIALOG_LOG}") && grep -qF '\n4 Derive a policy from vetted past submissions' < <(head -1 "${DIALOG_LOG}"); then ok "and names the four ways through the main menu"; else bad "and names the four ways through the main menu" "$(head -1 "${DIALOG_LOG}")"; fi
 if grep -q -- '--output-fd 3' "${DIALOG_LOG}" && ! grep -q -- '--no-mouse' "${DIALOG_LOG}"; then ok "dialog answers on descriptor 3 and keeps the mouse"; else bad "dialog answers on descriptor 3 and keeps the mouse" "$(cat "${DIALOG_LOG}")"; fi
 menu --dry-run -- "0|" "0|5"
 check "the Exit entry ends the menu with 0" 0 "${STATUS}"
@@ -285,7 +285,7 @@ else
   if grep -q '^COMMAND$' <<<"${OUT}"; then bad "and starts nothing" "${OUT}"; else ok "and starts nothing"; fi
   menu -- "0|" "0|1" "0|3" "0|${WORK}/declined/deep" "1|"
   if [[ -e "${WORK}/declined" ]]; then bad "No creates nothing" "${WORK}/declined exists"; else ok "No creates nothing"; fi
-  if sed -n 6p "${DIALOG_LOG}" | grep -q -- '--inputbox' && ! asked 'not an existing directory'; then ok "and asks for the directory again, without a refusal"; else bad "and asks for the directory again, without a refusal" "$(cat "${DIALOG_LOG}")"; fi
+  if grep -q -- '--inputbox' < <(sed -n 6p "${DIALOG_LOG}") && ! asked 'not an existing directory'; then ok "and asks for the directory again, without a refusal"; else bad "and asks for the directory again, without a refusal" "$(cat "${DIALOG_LOG}")"; fi
   : > "${WORK}/cwd/plain-file"
   menu -- "0|" "0|1" "0|3" "0|${WORK}/cwd/plain-file" "0|"
   if asked 'Create it?'; then bad "a path that names a file is not offered to be created" "$(cat "${DIALOG_LOG}")"; else ok "a path that names a file is not offered to be created"; fi
@@ -298,10 +298,10 @@ else
   if [[ -e "${WORK}/nowhere" ]]; then bad "and nothing is created through it" "${WORK}/nowhere exists"; else ok "and nothing is created through it"; fi
   menu -- "0|" "0|1" "0|3" "0|${WORK}/escaped" "5|"
   if [[ -e "${WORK}/escaped" ]]; then bad "Esc on the question creates nothing" "${WORK}/escaped exists"; else ok "Esc on the question creates nothing"; fi
-  if sed -n 6p "${DIALOG_LOG}" | grep -q -- '--inputbox'; then ok "and asks for the directory again"; else bad "and asks for the directory again" "$(cat "${DIALOG_LOG}")"; fi
+  if grep -q -- '--inputbox' < <(sed -n 6p "${DIALOG_LOG}"); then ok "and asks for the directory again"; else bad "and asks for the directory again" "$(cat "${DIALOG_LOG}")"; fi
   menu -- "0|" "0|1" "0|3" "0|${WORK}/cwd/plain-file/below" "0|" "0|"
   if asked 'could not be created'; then ok "a directory that cannot be created is said to be so"; else bad "a directory that cannot be created is said to be so" "$(cat "${DIALOG_LOG}")"; fi
-  if sed -n 7p "${DIALOG_LOG}" | grep -q -- '--inputbox' && ! asked 'not an existing directory'; then ok "and is asked for again"; else bad "and is asked for again" "$(cat "${DIALOG_LOG}")"; fi
+  if grep -q -- '--inputbox' < <(sed -n 7p "${DIALOG_LOG}") && ! asked 'not an existing directory'; then ok "and is asked for again"; else bad "and is asked for again" "$(cat "${DIALOG_LOG}")"; fi
   menu -- "0|" "0|1" "0|3" "0|${WORK}/exercise" "0|${WORK}/new-policies" "0|"
   if [[ -d "${WORK}/new-policies" ]]; then ok "the policy directory is created on Yes too"; else bad "the policy directory is created on Yes too" "$(cat "${DIALOG_LOG}")"; fi
 
@@ -324,7 +324,7 @@ else
   done
   menu --dry-run -- "0|" "0|1" "0|2" "5|" "0|3" "0|${WORK}/exercise" "0|${WORK}/policies" "0|1" "0|./gradlew test" "1|" "0|"
   check "Esc on the image name goes back to the languages" 0 "${STATUS}"
-  if sed -n 5p "${DIALOG_LOG}" | grep -q 'Language' && grep -qx 'phobos-run-phase-java' <<<"${OUT}" && ! grep -qx -- '--image' <<<"${OUT}"; then ok "and a language chosen then runs its own image"; else bad "and a language chosen then runs its own image" "${OUT}"; fi
+  if grep -q 'Language' < <(sed -n 5p "${DIALOG_LOG}") && grep -qx 'phobos-run-phase-java' <<<"${OUT}" && ! grep -qx -- '--image' <<<"${OUT}"; then ok "and a language chosen then runs its own image"; else bad "and a language chosen then runs its own image" "${OUT}"; fi
   menu --dry-run -- "0|" "0|1" "0|3" "0|${WORK}/exercise" "0|${WORK}/policies" "0|1" "0|./gradlew\\001 test" "0|" "0|./gradlew test" "1|" "0|"
   if asked 'without control characters'; then ok "a command with a control character is asked for again"; else bad "a command with a control character is asked for again" "$(cat "${DIALOG_LOG}")"; fi
   has_pair ./gradlew test && ok "and the command given then is the one run" || bad "and the command given then is the one run" "${OUT}"
@@ -390,7 +390,7 @@ else
   check "the assistant saves, checks and runs, ending with the status of the run" 0 "${STATUS}"
   check "the saved policy is exactly the one the answers make" "${written}x" "$(cat "${WORK}/out/new.cfg"; printf x)"
   check "two calls reached docker, the check and the run" 2 "$(wc -l < "${DOCKER_LOG}" | tr -d ' ')"
-  if head -1 "${DOCKER_LOG}" | grep -q -- '-- /bin/true$' && tail -1 "${DOCKER_LOG}" | grep -q -- '-- ./gradlew test$'; then ok "the check runs /bin/true and the run the command, in that order"; else bad "the check runs /bin/true and the run the command, in that order" "$(cat "${DOCKER_LOG}")"; fi
+  if grep -q -- '-- /bin/true$' < <(head -1 "${DOCKER_LOG}") && grep -q -- '-- ./gradlew test$' < <(tail -1 "${DOCKER_LOG}"); then ok "the check runs /bin/true and the run the command, in that order"; else bad "the check runs /bin/true and the run the command, in that order" "$(cat "${DOCKER_LOG}")"; fi
   if [[ "$(grep -c -- '--config /srv/phobos-cli/config/1/new.cfg' "${DOCKER_LOG}")" == 2 ]]; then ok "both under the saved policy"; else bad "both under the saved policy" "$(cat "${DOCKER_LOG}")"; fi
   if asked 'accepted the policy'; then ok "a check that ended with 0 says so"; else bad "a check that ended with 0 says so" "$(cat "${DIALOG_LOG}")"; fi
 
@@ -504,7 +504,7 @@ else
   if asked 'never a student submission'; then ok "recording warns that the program runs without a sandbox"; else bad "recording warns that the program runs without a sandbox" "$(cat "${DIALOG_LOG}")"; fi
   if grep -q -- '--defaultno' "${DIALOG_LOG}"; then ok "with No as the default answer"; else bad "with No as the default answer" "$(cat "${DIALOG_LOG}")"; fi
   if grep -q '^COMMAND$' <<<"${OUT}"; then bad "and declining starts nothing" "${OUT}"; else ok "and declining starts nothing"; fi
-  if sed -n 4p "${DIALOG_LOG}" | grep -q 'Main menu'; then ok "and leads straight back to the main menu"; else bad "and leads straight back to the main menu" "$(cat "${DIALOG_LOG}")"; fi
+  if grep -q 'Main menu' < <(sed -n 4p "${DIALOG_LOG}"); then ok "and leads straight back to the main menu"; else bad "and leads straight back to the main menu" "$(cat "${DIALOG_LOG}")"; fi
 
   menu --dry-run -- "0|" "0|3" "0|" "0|3" "0|${WORK}/exercise" "1|" "0|bad name" "0|" "0|tool" "0|./build_script.sh"
   check "a dry run through recording ends with 0" 0 "${STATUS}"
@@ -529,10 +529,10 @@ else
     "1|" "0|" "0|${WORK}/out/recorded.cfg" "0|" "0|./build_script.sh" "1|" "0|"
   check "recording, generating, replaying, saving and running ends with the status of the run" 0 "${STATUS}"
   check "four calls reached docker" 4 "$(wc -l < "${DOCKER_LOG}" | tr -d ' ')"
-  if sed -n 1p "${DOCKER_LOG}" | grep -qF -- "record record --name ${RECORDING} -- ./build_script.sh" \
-     && sed -n 2p "${DOCKER_LOG}" | grep -qF -- "record generate --name ${RECORDING}" \
-     && sed -n 3p "${DOCKER_LOG}" | grep -qF -- "record check --name ${RECORDING} -- ./build_script.sh" \
-     && sed -n 4p "${DOCKER_LOG}" | grep -qF -- "--config /srv/phobos-cli/config/1/recorded.cfg"; then
+  if grep -qF -- "record record --name ${RECORDING} -- ./build_script.sh" < <(sed -n 1p "${DOCKER_LOG}") \
+     && grep -qF -- "record generate --name ${RECORDING}" < <(sed -n 2p "${DOCKER_LOG}") \
+     && grep -qF -- "record check --name ${RECORDING} -- ./build_script.sh" < <(sed -n 3p "${DOCKER_LOG}") \
+     && grep -qF -- "--config /srv/phobos-cli/config/1/recorded.cfg" < <(sed -n 4p "${DOCKER_LOG}"); then
     ok "in the order record, generate, check, run"
   else
     bad "in the order record, generate, check, run" "$(cat "${DOCKER_LOG}")"
@@ -560,8 +560,8 @@ else
   DOCKER_STATUSES=""
   : > "${DOCKER_LOG}"
   menu -- "0|" "0|3" "0|" "0|3" "0|${WORK}/exercise" "0|" "0|${RECORDING}" "0|./build_script.sh" "1|" "0|" "0|10.0.0.53" "5|"
-  if sed -n 1p "${DOCKER_LOG}" | grep -qF -- "--profile record run --build --rm record_networked record --name ${RECORDING}"; then ok "a program that needs the network is recorded on the networked service"; else bad "a program that needs the network is recorded on the networked service" "$(cat "${DOCKER_LOG}")"; fi
-  if sed -n 3p "${DOCKER_LOG}" | grep -qF -- "check --name ${RECORDING} --resolver 10.0.0.53 -- ./build_script.sh"; then ok "and its replay gets the resolver given"; else bad "and its replay gets the resolver given" "$(cat "${DOCKER_LOG}")"; fi
+  if grep -qF -- "--profile record run --build --rm record_networked record --name ${RECORDING}" < <(sed -n 1p "${DOCKER_LOG}"); then ok "a program that needs the network is recorded on the networked service"; else bad "a program that needs the network is recorded on the networked service" "$(cat "${DOCKER_LOG}")"; fi
+  if grep -qF -- "check --name ${RECORDING} --resolver 10.0.0.53 -- ./build_script.sh" < <(sed -n 3p "${DOCKER_LOG}"); then ok "and its replay gets the resolver given"; else bad "and its replay gets the resolver given" "$(cat "${DOCKER_LOG}")"; fi
   : > "${DOCKER_LOG}"
   menu -- "0|" "0|3" "0|" "0|3" "0|${WORK}/exercise" "0|" "0|${RECORDING}" "0|./build_script.sh" "1|" "0|" "5|" "5|"
   check "Esc at the resolver starts no replay" 2 "$(wc -l < "${DOCKER_LOG}" | tr -d ' ')"
@@ -663,7 +663,7 @@ else
   : > "${WORK}/policysystem.log"
   menu -- "0|" "0|3" "0|" "0|${RECORDING}" "0|./build_script.sh" "1|" "0|" "0|${WORK}/out/image-recorded.cfg" "1|"
   check "recording inside the prune image ends with 0" 0 "${STATUS}"
-  if sed -n 1p "${WORK}/recorder.log" | grep -qxF -- "record --name ${RECORDING} -- ./build_script.sh" && sed -n 2p "${WORK}/recorder.log" | grep -qxF -- "generate --name ${RECORDING}"; then ok "it records and generates through the image's recorder"; else bad "it records and generates through the image's recorder" "$(cat "${WORK}/recorder.log")"; fi
+  if grep -qxF -- "record --name ${RECORDING} -- ./build_script.sh" < <(sed -n 1p "${WORK}/recorder.log") && grep -qxF -- "generate --name ${RECORDING}" < <(sed -n 2p "${WORK}/recorder.log"); then ok "it records and generates through the image's recorder"; else bad "it records and generates through the image's recorder" "$(cat "${WORK}/recorder.log")"; fi
   if asked 'needs a container of its own'; then ok "and says the replay needs a host"; else bad "and says the replay needs a host" "$(cat "${DIALOG_LOG}")"; fi
   check "the policy is saved as the recording yielded it" $'[read]\n/recorded-in-image\nx' "$(cat "${WORK}/out/image-recorded.cfg"; printf x)"
   if asked 'base policy grants nothing'; then ok "and a run here is said not to be the run grading makes"; else bad "and a run here is said not to be the run grading makes" "$(cat "${DIALOG_LOG}")"; fi

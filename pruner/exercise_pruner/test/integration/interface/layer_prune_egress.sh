@@ -57,10 +57,10 @@ set_up() {
   printf 'maybe\n' > /srv/prune-fixture/optional/maybe.txt
   rm -rf "${EXERCISES:?}/${KEY}" "${HELPERS}"
   mkdir -p "${EXERCISES}/${KEY}"
-  cp -r "${REPO}/pruner/exercise_pruner/test/integration/interface/layer-prune-fixture" "${EXERCISES}/${KEY}/fixture"
+  cp -R "${REPO}/pruner/exercise_pruner/test/integration/interface/layer-prune-fixture" "${EXERCISES}/${KEY}/fixture"
   printf '{"declared_hosts": ["api.example.org:%s", "unused.example.org:%s"]}\n' "${SERVER_PORT}" "${SERVER_PORT}" \
     > "${EXERCISES}/${KEY}/fixture/prune.json"
-  cp -r "${REPO}/pruner/." "${HELPERS}"
+  cp -R "${REPO}/pruner/." "${HELPERS}"
   gcc-14 -O2 -o "${WORK}/stubdns" "${REPO}/protecter/test/integration/protection-matrix/stubdns.c" || return 1
   "${WORK}/stubdns" "${DNS_PORT}" "${DNS_SECONDS}" > "${WORK}/dns.log" 2>&1 &
   dns_pid=$!

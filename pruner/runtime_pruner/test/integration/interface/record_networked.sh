@@ -98,7 +98,7 @@ if grep -qF "This policy needs --resolver" "${WORK}/policy.cfg"; then
 else
   bad "the header says the policy needs --resolver" "$(head -12 "${WORK}/policy.cfg")"
 fi
-if grep -v '^#' "${WORK}/policy.cfg" | grep -qE ':53( udp)?$'; then
+if grep -qE ':53( udp)?$' < <(grep -v '^#' "${WORK}/policy.cfg"); then
   bad "no rule names port 53 uncommented" "$(grep -E ':53' "${WORK}/policy.cfg")"
 else
   ok "no rule names port 53 uncommented: the network layer maps the name, so the lookup is a comment at most"

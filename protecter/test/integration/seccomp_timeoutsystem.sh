@@ -146,7 +146,7 @@ timeout 30s bash "$CORE_X/phobos.sh" --spec-parent "$SPECS" \
   -- /bin/sh -c "setsid sleep 40 >/dev/null 2>&1 </dev/null & echo ${marker}; sleep 30" \
   > "$WORK/chain.out" 2>&1
 sleep 1
-if ps -eo args | grep -q "[s]leep 40"; then
+if grep -q "[s]leep 40" < <(ps -eo args); then
   # Only ours counts; there is no other sleep 40 in this container, but be explicit.
   survivor="$(ps -eo pid,args | grep "[s]leep 40" | head -1)"
   bad "a setsid child cannot escape the timeout with the network off" "no surviving sleep" "$survivor"

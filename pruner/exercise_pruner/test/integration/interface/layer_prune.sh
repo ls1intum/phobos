@@ -55,8 +55,8 @@ set_up() {
   printf 'secret\n' > /srv/prune-fixture-secret/x
   rm -rf "${EXERCISES}" "${HELPERS}"
   mkdir -p "${EXERCISES}/java-gradle"
-  cp -r "${REPO}/pruner/exercise_pruner/test/integration/interface/layer-prune-fixture" "${EXERCISES}/java-gradle/fixture"
-  cp -r "${REPO}/pruner/." "${HELPERS}"
+  cp -R "${REPO}/pruner/exercise_pruner/test/integration/interface/layer-prune-fixture" "${EXERCISES}/java-gradle/fixture"
+  cp -R "${REPO}/pruner/." "${HELPERS}"
   printf '[read]\n%s\n/dev/null\n\n[execute]\n%s\n' "${PROBE}" "${PROBE}" > "${PROBE_CFG}"
 }
 
@@ -77,7 +77,7 @@ probe_under_policy() {
 check_permitted() {
   if [[ -f "${CFG}" ]]; then ok "the pruner wrote java-gradle_fixture.cfg"; else bad "the pruner wrote java-gradle_fixture.cfg"; return; fi
   rm -rf /var/tmp/testing-dir
-  cp -r "${EXERCISES}/java-gradle/fixture" /var/tmp/testing-dir
+  cp -R "${EXERCISES}/java-gradle/fixture" /var/tmp/testing-dir
   (cd /var/tmp/testing-dir && "${PHOBOS_HOME}/phobos.sh" --config "${CFG}" -- /bin/bash ./build_script.sh) >"${WORK}/build.log" 2>&1
   local report=/var/tmp/testing-dir/build/test-results/test/TEST-fixture.xml
   if [[ -f "${report}" ]] && ! grep -q '<failure' "${report}" && [[ "$(grep -c '<testcase' "${report}")" -eq 6 ]]; then
@@ -85,7 +85,7 @@ check_permitted() {
   else
     bad "the fixture's build passes every test under the derived policy with every layer on" "$(tail -5 "${WORK}/build.log")"
   fi
-  if sed -n '/^\[read\]/,/^$/p' "${CFG}" | grep -qx '/proc' && grep -q '^# .*<pid>' "${CFG}"; then
+  if grep -qx '/proc' < <(sed -n '/^\[read\]/,/^$/p' "${CFG}") && grep -q '^# .*<pid>' "${CFG}"; then
     ok "the read of /proc/self/status is granted as a per-run name on /proc, with the comment saying so"
   else
     bad "the read of /proc/self/status is granted as a per-run name on /proc, with the comment saying so" "$(cat "${CFG}")"
@@ -116,7 +116,8 @@ check_forbidden() {
   expect_refused "the needed file cannot be written, only read" EACCES write /srv/prune-fixture/needed/data.txt x
   expect_refused "10.0.0.1:80 is refused" EACCES tcp 10.0.0.1 80
   expect_refused "binding port 8080 is refused" EACCES bind 127.0.0.1 8080 tcp
-  if probe_under_policy read /srv/prune-fixture/needed/data.txt | grep -qE '^OP open ret=[0-9]'; then
+  local readable
+  if readable="$(probe_under_policy read /srv/prune-fixture/needed/data.txt)" && grep -qE '^OP open ret=[0-9]' <<<"${readable}"; then
     ok "the needed file is still readable"
   else
     bad "the needed file is still readable" "$(probe_under_policy read /srv/prune-fixture/needed/data.txt)"
@@ -254,7 +255,7 @@ check_merged_and_verified() {
     print_verification_evidence "${WORK}/verify-out/verify/java-gradle_fixture.json"
   fi
   local narrowed="${WORK}/core-narrowed"
-  cp -r "${core}" "${narrowed}"
+  cp -R "${core}" "${narrowed}"
   sed -i '\|^/srv/prune-fixture/needed|d' "${narrowed}/BaseLanguage-java-gradle.cfg"
   out="$(python3 "${HELPERS}/exercise_pruner/src/interface/main.py" --verify "${narrowed}" --output-dir "${WORK}/verify-narrowed" java-gradle 2>&1)"
   local narrowed_status=$?
@@ -265,7 +266,7 @@ check_merged_and_verified() {
     bad "a merged base without the needed file's grant fails the verification" "status ${narrowed_status}: $(tail -3 <<<"${out}")"
   fi
   local tampered="${WORK}/tampered"
-  cp -r "${OUTPUT}" "${tampered}"
+  cp -R "${OUTPUT}" "${tampered}"
   printf '[read]\n/\n' >> "${tampered}/java-gradle_fixture.cfg"
   if python3 "${REPO}/pruner/exercise_pruner/src/interface/orchestrate.py" --langs java-gradle --path-dir "${tampered}" \
       --core-dir "${WORK}/core-tampered" --helpers-dir "${HELPERS}" >"${WORK}/tampered.log" 2>&1; then
@@ -289,7 +290,7 @@ check_wrong_reasons() {
     reason="${variant#*:}"
     rm -rf /var/tmp/layer-prune-counter "${EXERCISES:?}/${key}"
     mkdir -p "${EXERCISES}/${key}"
-    cp -r "${EXERCISES}/java-gradle/fixture" "${EXERCISES}/${key}/fixture"
+    cp -R "${EXERCISES}/java-gradle/fixture" "${EXERCISES}/${key}/fixture"
     local out
     out="$(prune "${key}" "${WORK}/${key}" "${variant%%:*}=1" 2>&1)"
     local status=$?
