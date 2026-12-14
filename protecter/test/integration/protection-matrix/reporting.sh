@@ -337,7 +337,7 @@ echo
 echo "== with the network layer on, the connect guard is the one supervisor, and it reports =="
 run_pm --debug --config "$c_rw" -- "$P" read "$PM/none/secret.txt"
 if op_failed_with open EACCES && [[ "$(exact_lines "read the File '$PM/none/secret.txt'")" == 1 ]] \
-  && ! grep -q 'reporting is off' "$PM_ERR" && ! grep -F '[phobos] filesystem: run' "$PM_ERR" | grep -qF "$REPORTER"; then
+  && ! grep -q 'reporting is off' "$PM_ERR" && ! grep -qF "$REPORTER" < <(grep -F '[phobos] filesystem: run' "$PM_ERR"); then
   ok "a run with the network layer on reports a refused read through the guard, and starts no second supervisor beside it"
 else
   bad "a run with the network layer on reports a refused read through the guard" "$(pm_describe)"

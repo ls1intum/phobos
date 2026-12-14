@@ -49,13 +49,13 @@ RECORD="${OUTPUT}/${KEY}_${EXERCISE}.json"
 # Keeps the artefacts where the caller asked, and removes the working directory however the suite ends.
 cleanup() {
   if [[ -n "${ARTEFACTS_DIR:-}" && -d "${ARTEFACTS_DIR}" ]]; then
-    cp -r "${OUTPUT}/." "${ARTEFACTS_DIR}/" 2>/dev/null
-    [[ -d "${CORE}" ]] && cp -r "${CORE}" "${ARTEFACTS_DIR}/core" 2>/dev/null
+    cp -R "${OUTPUT}/." "${ARTEFACTS_DIR}/" 2>/dev/null
+    [[ -d "${CORE}" ]] && cp -R "${CORE}" "${ARTEFACTS_DIR}/core" 2>/dev/null
     cp "${WORK}/prune.log" "${WORK}/merge.log" "${ARTEFACTS_DIR}/" 2>/dev/null
-    [[ -d "${WORK}/verify-out" ]] && cp -r "${WORK}/verify-out" "${ARTEFACTS_DIR}/verify-out" 2>/dev/null
+    [[ -d "${WORK}/verify-out" ]] && cp -R "${WORK}/verify-out" "${ARTEFACTS_DIR}/verify-out" 2>/dev/null
     local wrong
     for wrong in "${WORK}/${KEY}"-*; do
-      [[ -d "${wrong}" ]] && cp -r "${wrong}" "${ARTEFACTS_DIR}/$(basename "${wrong}")" 2>/dev/null
+      [[ -d "${wrong}" ]] && cp -R "${wrong}" "${ARTEFACTS_DIR}/$(basename "${wrong}")" 2>/dev/null
     done
   fi
   rm -rf "${WORK}"
@@ -70,8 +70,8 @@ set_up() {
   fi
   rm -rf "${EXERCISES}" "${HELPERS}"
   mkdir -p "${EXERCISES}/${KEY}"
-  cp -r "${REPO}/exercises/java/${EXERCISE}" "${EXERCISES}/${KEY}/${EXERCISE}"
-  cp -r "${REPO}/pruner/." "${HELPERS}"
+  cp -R "${REPO}/exercises/java/${EXERCISE}" "${EXERCISES}/${KEY}/${EXERCISE}"
+  cp -R "${REPO}/pruner/." "${HELPERS}"
 }
 
 # Prints the SHA-256 of one file as protecter/image/pin-repository.sh reckons it: of its content
@@ -259,7 +259,7 @@ check_wrong_reason() {
   local key="${KEY}-${suffix}"
   rm -rf "${EXERCISES:?}/${key}"
   mkdir -p "${EXERCISES}/${key}"
-  cp -r "${EXERCISES}/${KEY}/${EXERCISE}" "${EXERCISES}/${key}/${EXERCISE}"
+  cp -R "${EXERCISES}/${KEY}/${EXERCISE}" "${EXERCISES}/${key}/${EXERCISE}"
   drop_declared_key "${EXERCISES}/${key}/${EXERCISE}"
   (cd "${EXERCISES}/${key}/${EXERCISE}" && "$@")
   local out
@@ -291,7 +291,7 @@ check_tampered_manifest() {
     || { bad "a tampered manifest can be written for the check"; return; }
   rm -rf "${EXERCISES:?}/${key}"
   mkdir -p "${EXERCISES}/${key}"
-  cp -r "${EXERCISES}/${KEY}/${EXERCISE}" "${EXERCISES}/${key}/${EXERCISE}"
+  cp -R "${EXERCISES}/${KEY}/${EXERCISE}" "${EXERCISES}/${key}/${EXERCISE}"
   drop_declared_key "${EXERCISES}/${key}/${EXERCISE}"
   sed -i "s|${manifest_directory}/[^\"]*|${tampered}|" "${EXERCISES}/${key}/${EXERCISE}/prune.json"
   local out
@@ -319,7 +319,7 @@ check_no_seed() {
   local key="${KEY}-noseed"
   rm -rf "${EXERCISES:?}/${key}"
   mkdir -p "${EXERCISES}/${key}"
-  cp -r "${EXERCISES}/${KEY}/${EXERCISE}" "${EXERCISES}/${key}/${EXERCISE}"
+  cp -R "${EXERCISES}/${KEY}/${EXERCISE}" "${EXERCISES}/${key}/${EXERCISE}"
   drop_declared_key "${EXERCISES}/${key}/${EXERCISE}"
   sed -i 's|, "seed": "java.cfg"||' "${EXERCISES}/${key}/${EXERCISE}/prune.json"
   local out

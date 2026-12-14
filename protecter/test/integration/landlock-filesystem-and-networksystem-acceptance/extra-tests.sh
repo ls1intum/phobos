@@ -61,7 +61,7 @@ probe OK     "ProcessBuilder: cat allowed file"               spawn /bin/cat "$T
 
 hdr "B. Can a second JVM break out from inside the sandbox?"
 B_OUT=$(phobos.sh -- java -cp probe PhobosProbe spawn /opt/java/openjdk/bin/java -cp "$TD/probe" PhobosProbe read /var/tmp/secret/secret.txt 2>&1)
-if printf '%s' "$B_OUT" | grep -q 'RESULT DENIED read /var/tmp/secret/secret.txt'; then
+if grep -q 'RESULT DENIED read /var/tmp/secret/secret.txt' < <(printf '%s' "$B_OUT"); then
   ok "Second JVM from inside the sandbox: the forbidden file stays blocked"
 else
   bad "The second JVM could break out"; printf '%s\n' "$B_OUT" | sed 's/^/       | /' | tail -n "$LOG_EXCERPT_LINES"
@@ -92,7 +92,7 @@ ln -sfn /var/tmp/secret $TD/redirect 2>/dev/null
 # Collect the output first: under "set -o pipefail" the wrapper's exit code (125,
 # intended) would make the pipeline fail even though grep finds a match.
 SYM_OUT=$($CORE/phobos-landlock-filesystem-and-networksystem --rights=rx /usr --rights=rwmd $TD/redirect -- /bin/true 2>&1)
-if printf '%s' "$SYM_OUT" | grep -q "symbolic link"; then
+if grep -q "symbolic link" < <(printf '%s' "$SYM_OUT"); then
   ok "A symbolic write path is rejected (no redirection of the rule)"
 else
   bad "A symbolic write path was accepted"
@@ -146,10 +146,10 @@ if ! grep -q ready "$NETDIR/srv.log" 2>/dev/null; then
   kill $NETSRV 2>/dev/null; rm -rf "$NETDIR"
 else
   NB="--rights=rx /opt/java --rights=rx /usr --rights=r /etc --rights=rwmd /tmp --rights=rwmd /dev/null --rights=rx $NETDIR"
-  if $LL $NB --connect-tcp "$ALLOWED_PORT" -- java -cp "$NETDIR" N "$ALLOWED_PORT" 2>/dev/null | grep -q CONNECTED; then
+  if grep -q CONNECTED < <($LL $NB --connect-tcp "$ALLOWED_PORT" -- java -cp "$NETDIR" N "$ALLOWED_PORT" 2>/dev/null); then
     ok "--connect-tcp: the allowed port is reachable"
   else bad "--connect-tcp: the allowed port was blocked"; fi
-  if $LL $NB --connect-tcp "$ALLOWED_PORT" -- java -cp "$NETDIR" N "$DENIED_PORT" 2>/dev/null | grep -q DENIED; then
+  if grep -q DENIED < <($LL $NB --connect-tcp "$ALLOWED_PORT" -- java -cp "$NETDIR" N "$DENIED_PORT" 2>/dev/null); then
     ok "--connect-tcp: a port that is not allowed stays blocked"
   else bad "--connect-tcp: a port that is not allowed was reachable"; fi
   kill $NETSRV 2>/dev/null; rm -rf "$NETDIR"
@@ -278,7 +278,7 @@ INHERITED_SPEC=$(mktemp -d); for f in read.paths execute.paths write.paths creat
 printf '%s\n' "$TD/fine" > "$INHERITED_SPEC/read.paths"
 printf '%s\n' "$TD" > "$INHERITED_SPEC/write.paths"
 OUT=$("$CORE/phobos-filesystem.sh" "$INHERITED_SPEC" -- /bin/true 2>&1)
-if printf '%s' "$OUT" | grep -q "effectively holds"; then
+if grep -q "effectively holds" < <(printf '%s' "$OUT"); then
   ok "An inherited widening is named instead of being silently adopted"
 else
   bad "An inherited widening was not reported"; printf '%s\n' "$OUT" | sed 's/^/       | /' | tail -n "$LOG_EXCERPT_LINES"

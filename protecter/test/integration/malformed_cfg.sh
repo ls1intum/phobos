@@ -27,7 +27,7 @@ printf '[read]\n/usr\n/nonexistent/in-the-base\n[execute]\n/usr\n[connect]\nallo
 # A UTF-8 locale where there is one, because the digit classes only matter there: in en_US.UTF-8 a
 # range such as [0-9] matched Arabic-Indic digits, which the arithmetic after it then could not read.
 UTF8_LOCALE="C.UTF-8"
-if locale -a 2> /dev/null | grep -qix 'en_US.utf-\?8'; then UTF8_LOCALE="en_US.UTF-8"; fi
+if grep -qix 'en_US.utf-\?8' < <(locale -a 2> /dev/null); then UTF8_LOCALE="en_US.UTF-8"; fi
 
 # The core directory run_cfg uses and a directory put in front of PATH while it runs, empty for none.
 RUN_CORE="$CORE_X"
@@ -58,7 +58,7 @@ cfg_text() {
 # in valid UTF-8 may be quoted as it is, since it is text a terminal shows properly.
 noise_free() {
   [[ "$RUN_ERR" != *"syntax error"* && "$RUN_ERR" != *"invalid integer"* && "$RUN_ERR" != *"operand expected"* \
-    && "$RUN_ERR" != *"realpath:"* && ! "$RUN_ERR" =~ \.sh:\ line\ [0-9]+: ]] && ! printf '%s' "$RUN_ERR" | LC_ALL=C grep -q -P '[\x00-\x08\x0b-\x1f]' \
+    && "$RUN_ERR" != *"realpath:"* && ! "$RUN_ERR" =~ \.sh:\ line\ [0-9]+: ]] && ! LC_ALL=C grep -q -P '[\x00-\x08\x0b-\x1f]' < <(printf '%s' "$RUN_ERR") \
     && printf '%s' "$RUN_ERR" | iconv -f UTF-8 -t UTF-8 > /dev/null 2>&1
 }
 # refused TITLE FILE FRAGMENT...: the file ends the run with PHB-EPOLICY before a specification is written, the message

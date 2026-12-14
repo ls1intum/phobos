@@ -201,7 +201,8 @@ phase_narrowed() {
   cp "${FIXTURE}/narrowed.cfg" "${RECORDING}/policy.cfg"
   recorder narrowed check --name replay --script "${FIXTURE}/session.script" -- "${SESSION[@]}"
   check "a policy without a creation the session needed fails the check" 1 "$(status_of narrowed)"
-  if newest_findings "${RECORDING}" | grep -q '^regressions .*out.txt'; then
+  local findings
+  if findings="$(newest_findings "${RECORDING}")" && grep -q '^regressions .*out.txt' <<<"${findings}"; then
     ok "the regression names the refused creation of out.txt"
   else
     bad "the regression names the refused creation of out.txt" "$(cat "${OUT}/narrowed.out")"

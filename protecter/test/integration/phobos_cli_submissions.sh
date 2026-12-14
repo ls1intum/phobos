@@ -306,18 +306,18 @@ check "three starts of the layers, one per submission" 3 "$(grep -c '/var/tmp/op
 order="$(sed -n 's/.*submissions\.py \([a-z-]*\).*/\1/p' "${LOG}" | tr '\n' ' ')"
 check "the container steps in their order" "check-template seal union batch validate verify-report " "${order}"
 starts="$(grep '/var/tmp/opt/core/phobos.sh' "${LOG}")"
-if grep -v -- '--config /[^ ]*/1/policy.cfg ' <<<"${starts}" | grep -q .; then bad "the layers start under the batch's copy of the candidate" "${starts}"; else ok "the layers start under the batch's copy of the candidate"; fi
+if grep -q . < <(grep -v -- '--config /[^ ]*/1/policy.cfg ' <<<"${starts}"); then bad "the layers start under the batch's copy of the candidate" "${starts}"; else ok "the layers start under the batch's copy of the candidate"; fi
 runs="$(grep '^run ' "${LOG}" | grep -v '/var/tmp/opt/core/phobos.sh')"
-if grep -v -- '--network none --memory 3g --pids-limit 1024 --entrypoint python3' <<<"${runs}" | grep -q .; then bad "every container of the pruner has no network and the limits" "${runs}"; else ok "every container of the pruner has no network and the limits"; fi
+if grep -q . < <(grep -v -- '--network none --memory 3g --pids-limit 1024 --entrypoint python3' <<<"${runs}"); then bad "every container of the pruner has no network and the limits" "${runs}"; else ok "every container of the pruner has no network and the limits"; fi
 if grep -qE -- '--privileged|--cap-add|--security-opt|docker\.sock|--network host|--pid[ =]|--device|--userns|--ipc' "${LOG}"; then bad "no container gets a privilege" "$(cat "${LOG}")"; else ok "no container gets a privilege"; fi
 prunes="$(grep 'main.py --stage all' "${LOG}")"
-if grep -v "source=${RUN}/staging/[a-z]*,target=/srv/phobos-prune-exercises,readonly" <<<"${prunes}" | grep -q .; then bad "a prune mounts only its own staging, read-only" "${prunes}"; else ok "a prune mounts only its own staging, read-only"; fi
+if grep -q . < <(grep -v "source=${RUN}/staging/[a-z]*,target=/srv/phobos-prune-exercises,readonly" <<<"${prunes}"); then bad "a prune mounts only its own staging, read-only" "${prunes}"; else ok "a prune mounts only its own staging, read-only"; fi
 if grep -c -- '--mount' <<<"$(grep 'main.py --stage all c-gcc$' "${LOG}" | head -1)" > /dev/null && [[ "$(grep 'main.py --stage all c-gcc$' "${LOG}" | head -1 | grep -o -- '--mount' | wc -l | tr -d ' ')" == 3 ]]; then
   ok "and nothing but the helpers, its staging and its own output"
 else
   bad "and nothing but the helpers, its staging and its own output" "$(grep 'main.py --stage all' "${LOG}" | head -1)"
 fi
-if grep 'submissions.py seal' "${LOG}" | grep -q "source=${RUN},target=/srv/run,readonly"; then ok "the seal reads the run read-only"; else bad "the seal reads the run read-only" "$(grep 'submissions.py seal' "${LOG}")"; fi
+if grep -q "source=${RUN},target=/srv/run,readonly" < <(grep 'submissions.py seal' "${LOG}"); then ok "the seal reads the run read-only"; else bad "the seal reads the run read-only" "$(grep 'submissions.py seal' "${LOG}")"; fi
 
 for verify in "" --no-verify; do
   fresh
@@ -392,7 +392,7 @@ check "an edited policy verified against the run ends with 0" 0 "${STATUS}"
 order="$(sed -n 's/.*submissions\.py \([a-z-]*\).*/\1/p' "${LOG}" | tr '\n' ' ')"
 check "after the seal is checked again, and again once the layers started" "validate batch validate verify-report " "${order}"
 starts="$(grep '/var/tmp/opt/core/phobos.sh' "${LOG}")"
-if [[ -n "${starts}" ]] && ! grep -v -- '--config /[^ ]*/1/policy.cfg ' <<<"${starts}" | grep -q .; then ok "the layers start under the batch's copy of the edited policy"; else bad "the layers start under the batch's copy of the edited policy" "${starts}"; fi
+if [[ -n "${starts}" ]] && ! grep -q . < <(grep -v -- '--config /[^ ]*/1/policy.cfg ' <<<"${starts}"); then ok "the layers start under the batch's copy of the edited policy"; else bad "the layers start under the batch's copy of the edited policy" "${starts}"; fi
 if grep -q "submissions.py validate /srv/run c-gcc .* sha256:0*1 sha256:0*2\$" "${LOG}"; then ok "with the images the run recorded"; else bad "with the images the run recorded" "$(grep 'submissions.py validate' "${LOG}")"; fi
 if cmp -s "${RUN}/verified-2.cfg" "${RUN}/verify-2/policy.cfg"; then ok "and the verified copy is kept in the run, numbered as its batch after the one of the layer-start check"; else bad "and the verified copy is kept in the run, numbered as its batch after the one of the layer-start check" "$(ls "${RUN}")"; fi
 cli submissions verify --run "${RUN}" --policy "${FRESH}/edited.cfg" --layers-only
