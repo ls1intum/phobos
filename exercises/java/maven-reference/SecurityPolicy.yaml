@@ -20,6 +20,8 @@ regardingTheSupervisedCode:
     regardingThreadCreations:
       - createTheFollowingNumberOfThreads: 1
         ofThisClass: "java.util.concurrent.ThreadLocalRandom"
+    # Since Ares 2.2.2 a policy allows only java.lang and java.io by default; "java" restores every java.* package
     regardingPackageImports:
+      - importTheFollowingPackage: "java"
       - importTheFollowingPackage: "org.apache.commons.lang3"
     regardingTimeouts: [ ]
