@@ -350,7 +350,7 @@ stop_haproxy_child() {
   wait "$pid" 2>/dev/null || true
 }
 
-# Prints the frontend allow-list lines for one net.rules file. A host of "*" permits any host. A
+# Prints the frontend allow-list lines for one net.rules file. A host of "*" is every address. A
 # host with a slash, an IPv6 colon or only digits and dots is an address; any other host with a
 # star in it ends the run through refuse_wildcard_host_name rather than yield a rule; anything else is an
 # exact name. For an exact name the broker resolves the ClientHello's
@@ -368,7 +368,10 @@ stop_haproxy_child() {
 # server that speaks first, as SMTP, MySQL or SSH do, gets its banner to the client without delay.
 # On a port a name rule names, the broker cannot tell a TLS client that has not written yet from a
 # server that speaks first, so a connection there still waits out the inspect-delay before an
-# address rule accepts it. Name matching is case-insensitive. Assumes
+# address rule accepts it. Addresses are grouped by port in the same way, because the guard lets a
+# connection to any address through on the port of a name rule and leaves the host to the broker: an
+# address accepted on every port would open that port to it. A rule with no port is held to no port.
+# Name matching is case-insensitive. Assumes
 # it is called where its output belongs, inside the frontend and after set-dst, and that
 # refuse_wildcard_host_name is defined, as it is wherever phobos-common.sh was sourced.
 haproxy_allow_rules() {
@@ -380,19 +383,19 @@ haproxy_allow_rules() {
   local tag
   local condition
   local -A names_by_port=()
+  local -A addresses_by_port=()
   local -a conditions=()
-  local -a addresses=()
-  local any_host=0
+  local -a address_conditions=()
   while read -r host port proto; do
     [[ -z "$host" ]] && continue
     [[ "$proto" == "udp" ]] && continue
     case "$(classify_connect_host "$host")" in
-      any) any_host=1 ;;
+      any) addresses_by_port["${port:-*}"]+=" 0.0.0.0/0 ::/0" ;;
       address)
         if [[ "$host" == "localhost" ]]; then
-          addresses+=("127.0.0.0/8" "::1")
+          addresses_by_port["${port:-*}"]+=" 127.0.0.0/8 ::1"
         else
-          addresses+=("$host")
+          addresses_by_port["${port:-*}"]+=" ${host}"
         fi
         ;;
       invalid) refuse_wildcard_host_name "$host" ;;
@@ -400,11 +403,6 @@ haproxy_allow_rules() {
     esac
   done < <(sed -E 's/#.*$//' "$rules" 2>/dev/null | sed '/^[[:space:]]*$/d')
 
-  if (( any_host )); then
-    printf '    tcp-request content accept\n'
-    printf '    default_backend to_dst\n'
-    return 0
-  fi
   while read -r key; do
     [[ -z "$key" ]] && continue
     tag="p${key}"
@@ -421,17 +419,23 @@ haproxy_allow_rules() {
     printf '    tcp-request content reject if %s !{ var(txn.hostip) -m found }\n' "$condition"
     conditions+=("$condition")
   done < <(printf '%s\n' "${!names_by_port[@]}" | sort)
-  if (( ${#addresses[@]} > 0 )); then
-    printf '    acl allowed_dst dst -m ip %s\n' "$(printf '%s\n' "${addresses[@]}" | sort -u | tr '\n' ' ' | sed 's/ $//')"
-    printf '    tcp-request content accept if allowed_dst\n'
-  fi
+  while read -r key; do
+    [[ -z "$key" ]] && continue
+    tag="p${key}"
+    [[ "$key" == "*" ]] && tag="pany"
+    condition="allowed_dst_${tag}"
+    printf '    acl allowed_dst_%s dst -m ip %s\n' "$tag" "$(printf '%s\n' ${addresses_by_port[$key]} | sort -u | tr '\n' ' ' | sed 's/ $//')"
+    if [[ "$key" != "*" ]]; then
+      printf '    acl allowed_port_%s dst_port %s\n' "$tag" "$key"
+      condition="allowed_port_${tag} allowed_dst_${tag}"
+    fi
+    printf '    tcp-request content accept if %s\n' "$condition"
+    address_conditions+=("$condition")
+  done < <(printf '%s\n' "${!addresses_by_port[@]}" | sort)
   printf '    tcp-request content accept if { req.ssl_hello_type 1 }\n'
-  for condition in "${conditions[@]}"; do
+  for condition in "${conditions[@]}" "${address_conditions[@]}"; do
     printf '    use_backend to_dst if %s\n' "$condition"
   done
-  if (( ${#addresses[@]} > 0 )); then
-    printf '    use_backend to_dst if allowed_dst\n'
-  fi
   printf '    default_backend refuse\n'
 }
 

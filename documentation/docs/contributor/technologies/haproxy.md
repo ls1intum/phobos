@@ -36,8 +36,8 @@ version 2 header naming the destination the command meant. The broker then decid
 | The rule names | What the broker does |
 | --- | --- |
 | an exact name | for a connection to the port the rule names, resolves the name itself, through the `phobosdns` resolver, sets the destination to that address, and rejects the connection where the name does not resolve |
-| an address or a range | accepts as soon as the destination matches, on a port no name rule names; on a port a name rule names, a connection that sends nothing first waits out the five-second inspection delay |
-| `*` | accepts everything and forwards to the header's destination |
+| an address or a range | accepts as soon as the destination and the rule's port match; a rule with no port matches every port. On a port a name rule names, a connection that sends nothing first waits out the five-second inspection delay |
+| `*` | the same as an address rule that holds every address |
 
 The exact-name case is the strong one, and it is the reason the network layer refuses such a
 rule without `--resolver`: the broker does not trust the header at all there, so a command that
@@ -57,6 +57,11 @@ matches both. The guard lets a connection through on any port some rule names. W
 pairing, a connection allowed on one port under an address rule, with an allowed name in its
 ClientHello, carries that port to the name's address. A loopback rule with no port opens that
 route on every port.
+
+An address and the bare `*` are held to their port in the same way. The guard cannot tell which
+name a connection is for, so it lets a connection to any address through on the port of a name
+rule and leaves the host to the broker. The broker therefore refuses an address there unless one of
+its own rules names that port too.
 
 Each pair tests the port before the name, and the order is load-bearing. HAProxy stops at the
 first term that is false, and reading the name of a connection that has sent nothing waits for
