@@ -52,16 +52,19 @@ void answer(int notify_descriptor, struct seccomp_notif_resp *response, __u64 id
 /* Connect a fresh socket to the destination, within a bounded wait so one slow connection
  * cannot stall the supervisor. Returns the connected descriptor, cleared back to blocking as
  * an ordinary socket is, or a negative errno. This is a fresh socket, so options the command
- * set on its own before connecting, and a non-blocking mode, are not carried onto it: that is
- * the documented limit of connecting on the command's behalf rather than letting it connect. */
+ * set on its own before connecting are not carried onto it: that is the documented limit of
+ * connecting on the command's behalf rather than letting it connect. */
 int connect_within_deadline(int family, const struct sockaddr *address, socklen_t length);
 
 /* Make the allowed connection here and inject the connected socket back over the
  * descriptor number the command called connect() on, so the command's connect()
- * returns 0 with a socket already connected to the address the check saw. Answers whether the
- * connected socket was injected, so the caller can let go of the socket it replaced. */
+ * returns 0 with a socket already connected to the address the check saw. The descriptor keeps
+ * its O_NONBLOCK and FD_CLOEXEC as they were right before, or gets neither when they cannot be
+ * read: a program that polls a socket it left non-blocking would otherwise hang in its next read.
+ * Answers whether the connected socket was injected, so the caller can let go of the socket it
+ * replaced. */
 bool connect_on_behalf(int notify_descriptor, struct seccomp_notif_resp *response,
-                       __u64 id, int target_descriptor, int family,
+                       __u64 id, pid_t owner, int target_descriptor, int family,
                        const struct sockaddr *address, socklen_t length);
 
 /* Service one notification: receive it, then decide it by the syscall it trapped. Only the

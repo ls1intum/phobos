@@ -141,6 +141,41 @@ static int cmd_tcp_nb(int argc, char **argv) {
     return finish();
 }
 
+/* Whether a connect that was started has ended with a connection, waiting for one still in progress. */
+static int connection_stands(int descriptor) {
+    struct pollfd waiting = { .fd = descriptor, .events = POLLOUT };
+    int error = -1;
+    socklen_t length = sizeof(error);
+    return poll(&waiting, 1, 3000) == 1 && getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &error, &length) == 0
+           && error == 0;
+}
+
+/* tcp_modes IP PORT NONBLOCK CLOEXEC: a connect on a socket made with the two modes, each 0 or 1, then the
+ * modes its descriptor has, which are printed only once the connection stands. */
+static int cmd_tcp_modes(int argc, char **argv) {
+    if (argc < 6) {
+        return STATUS_USAGE;
+    }
+    int modes = (arg_long(argv[4]) ? SOCK_NONBLOCK : 0) | (arg_long(argv[5]) ? SOCK_CLOEXEC : 0);
+    int descriptor = socket(AF_INET, SOCK_STREAM | modes, 0);
+    if (descriptor < 0) {
+        return setup_fail("socket");
+    }
+    struct sockaddr_in address;
+    address_of(&address, argv[2], (int)arg_long(argv[3]));
+    int result = connect(descriptor, (struct sockaddr *)&address, sizeof(address));
+    op("connect_modes", result, NULL);
+    if ((result < 0 && errno != EINPROGRESS) || !connection_stands(descriptor)) {
+        last_ret = -1;
+        return finish();
+    }
+    last_ret = 0;
+    printf("MODES nonblock=%d cloexec=%d\n", (fcntl(descriptor, F_GETFL) & O_NONBLOCK) != 0,
+           (fcntl(descriptor, F_GETFD) & FD_CLOEXEC) != 0);
+    fflush(stdout);
+    return finish();
+}
+
 /* connect_unspec: a connect whose address family is AF_UNSPEC, which disconnects a datagram socket. */
 static int cmd_connect_unspec(void) {
     int descriptor = socket(AF_INET, SOCK_STREAM, 0);
@@ -787,6 +822,7 @@ int main(int argc, char **argv) {
     } with_arguments[] = {
         { "sock", cmd_sock },
         { "tcp_nb", cmd_tcp_nb },
+        { "tcp_modes", cmd_tcp_modes },
         { "connect_len", cmd_connect_len },
         { "tcp_race", cmd_tcp_race },
         { "openat2", cmd_openat2 },

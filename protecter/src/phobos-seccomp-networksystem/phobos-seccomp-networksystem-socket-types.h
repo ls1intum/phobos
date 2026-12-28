@@ -40,6 +40,11 @@ uint8_t lookup_socket_type(uint64_t inode);
  * provenance, which the connect path refuses rather than inject a socket over. */
 uint64_t fd_socket_inode(pid_t owner_pid, int descriptor);
 
+/* The open flags of a descriptor of the process named, read from /proc: the modes of the file behind it,
+ * O_NONBLOCK among them, and O_CLOEXEC when the descriptor is closed on exec. Answers 0, no flag at all,
+ * when /proc cannot answer. The process can change them at any time, so no decision may rest on them. */
+int fd_open_flags(pid_t owner_pid, int descriptor);
+
 /* The family and local port of the socket behind a descriptor of this process, as the kernel
  * reports them: port 0 for an INET or INET6 socket that was never bound, and for any other
  * family, whose address has no port. Answers false, and stores nothing, when the kernel cannot

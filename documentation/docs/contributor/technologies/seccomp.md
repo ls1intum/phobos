@@ -82,7 +82,10 @@ Seccomp offers `SECCOMP_USER_NOTIF_FLAG_CONTINUE`, which re-runs the original ca
 would re-read the destination from the command's memory at a later moment: a command could show
 one address to the check and connect to another once it passed. Making the connection in the
 supervisor, from the address the check read, closes that window. The connected socket is handed
-back with `SECCOMP_IOCTL_NOTIF_ADDFD`.
+back with `SECCOMP_IOCTL_NOTIF_ADDFD`. It is a new socket that takes over two modes of the command's
+descriptor: whether it blocks (`O_NONBLOCK`) and whether it closes on exec (`FD_CLOEXEC`). A socket
+option the command set before its `connect` is lost. The command's `connect` returns once the connection
+stands or has failed, on a non-blocking socket too.
 
 A datagram `connect` or send is different: it sets a default peer or names one, which cannot
 be injected the same way, and `CONTINUE` would leave the window the caveat above describes, which

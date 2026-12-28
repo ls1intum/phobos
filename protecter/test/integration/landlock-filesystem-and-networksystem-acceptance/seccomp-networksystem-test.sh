@@ -413,4 +413,65 @@ else
   bad "through the network layer, a policy with no udp rule refuses the same datagram" "rc=$rc out=$out"
 fi
 
+# The HTTP client of the Java Development Kit reads from non-blocking sockets on one thread, so a connected
+# socket that had become blocking would hold that thread until the server gave up. The client's own time limit
+# is kept by that same thread, so the run is limited from outside. A forbidden port is asked as well, and must
+# be refused.
+if command -v java >/dev/null 2>&1 && command -v jwebserver >/dev/null 2>&1; then
+  cat > "$WORK/Client.java" <<'JAVA'
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+
+/** Requests one address twice and says whether both were answered. */
+public class Client {
+
+    /**
+     * Sends the two requests.
+     *
+     * @param arguments the address
+     */
+    public static void main(String[] arguments) {
+        HttpClient client = HttpClient.newHttpClient();
+        HttpRequest request = HttpRequest.newBuilder(URI.create(arguments[0])).build();
+        try {
+            for (int count = 0; count < 2; count++) {
+                System.out.println("STATUS " + client.send(request, HttpResponse.BodyHandlers.ofString()).statusCode());
+            }
+        } catch (Exception failure) {
+            System.out.println("FAILED " + failure);
+        }
+        System.exit(0);
+    }
+}
+JAVA
+  # How long a run of the client may take, far above what loopback needs and below the server's own limit.
+  CLIENT_LIMIT_SECONDS=20
+  mkdir "$WORK/www"
+  echo hello > "$WORK/www/index.html"
+  jwebserver -b 127.0.0.1 -p "$PORT" -d "$WORK/www" > "$WORK/jwebserver.out" 2>&1 &
+  web_pid=$!
+  for _ in $(seq 1 "$LISTENER_WAIT_ATTEMPTS"); do grep -q "http://" "$WORK/jwebserver.out" && break; sleep "$LISTENER_WAIT_SECONDS"; done
+  printf '127.0.0.1 %s\n' "$PORT" > "$WORK/rules"
+  out="$(timeout "$CLIENT_LIMIT_SECONDS" "$GUARD" --rules "$WORK/rules" -- java "$WORK/Client.java" "http://127.0.0.1:${PORT}/index.html" 2>&1)"
+  rc=$?
+  if [[ $rc -eq 0 && "$(grep -c '^STATUS 200$' <<< "$out")" -eq 2 ]]; then
+    ok "the Java HTTP client gets both answers from a permitted address"
+  else
+    bad "the Java HTTP client gets both answers from a permitted address" "rc=$rc out=$out web=$(cat "$WORK/jwebserver.out")"
+  fi
+  out="$(timeout "$CLIENT_LIMIT_SECONDS" "$GUARD" --rules "$WORK/rules" -- java "$WORK/Client.java" "http://127.0.0.1:${OTHER}/index.html" 2>&1)"
+  rc=$?
+  if [[ $rc -eq 0 && "$out" == *"FAILED java.net.ConnectException"*"Permission denied"* && "$out" != *STATUS* ]]; then
+    ok "and is refused a port the list does not name"
+  else
+    bad "and is refused a port the list does not name" "rc=$rc out=$out"
+  fi
+  kill "$web_pid" 2>/dev/null
+  wait "$web_pid" 2>/dev/null
+else
+  skip "the Java HTTP client works through the guard" "this image ships no Java Development Kit"
+fi
+
 finish

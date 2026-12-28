@@ -165,6 +165,14 @@ rule_run "allow 127.0.0.2:${PORT}" -- "$PE" tcp_nb 127.0.0.1 "$PORT"
 if op_failed_with connect_nb $DENIED_ERRNOS && ! grep -q '^NB' "$PM_OUT"; then ok "and one to another address"; else bad "a non-blocking connect to another address is refused at once" "$(pm_describe)"; fi
 run_direct "$PE" tcp_nb 127.0.0.1 "$PORT"
 if grep -q '^NB ready=1 so_error=0' "$PM_OUT"; then ok "the unprotected control of the non-blocking connect works"; else bad "the control of the non-blocking connect" "$(pm_describe)"; fi
+for modes in "0 0" "1 0" "0 1" "1 1"; do
+  read -r nonblock cloexec <<< "$modes"
+  expected="MODES nonblock=${nonblock} cloexec=${cloexec}"
+  rule_run "allow 127.0.0.1:${PORT}" -- "$PE" tcp_modes 127.0.0.1 "$PORT" "$nonblock" "$cloexec"
+  if grep -qx "$expected" "$PM_OUT"; then ok "a connected socket keeps its modes: ${expected#MODES }"; else bad "a connected socket keeps its modes: ${expected#MODES }" "$(pm_describe)"; fi
+  run_direct "$PE" tcp_modes 127.0.0.1 "$PORT" "$nonblock" "$cloexec"
+  if grep -qx "$expected" "$PM_OUT"; then ok "and the unprotected control of it"; else bad "the control of the modes ${expected#MODES }" "$(pm_describe)"; fi
+done
 deny_case "a connect that names no address family is refused although the kernel allows it" net "$(printf '[connect]\nallow 127.0.0.1:%s\n' "$PORT" | cfg unspec)" connect_unspec "$DENIED_ERRNOS" -- "$PE" connect_unspec
 
 echo

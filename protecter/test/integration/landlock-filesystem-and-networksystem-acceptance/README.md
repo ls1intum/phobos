@@ -33,7 +33,7 @@ and is not one.
 | `maven-policy-test.sh` | the Maven reference exercise, mounted at `/exercise`, imports its own Ares 2 policy under each of the four `JAVA_USING_MAVEN_*` configurations and passes; a file the Maven base does not name is refused, and a run with no Ares 2 policy cannot read the Maven dependency repository |
 | `network-port-test.sh` | a raw `connect()` syscall reaches the network below libc, and Landlock's `--connect-tcp` rule refuses it anyway |
 | `scoping-test.sh` | Landlock scoping: a sandboxed process can neither signal a process outside its domain nor reach an abstract UNIX socket there. Skipped below Landlock version 6 |
-| `seccomp-networksystem-test.sh` | the connect guard in the image: an allowed destination connects, a forbidden one is refused, and a destination cannot be swapped after the check |
+| `seccomp-networksystem-test.sh` | the connect guard in the image: an allowed destination connects, a forbidden one is refused, a destination cannot be swapped after the check, and the Java HTTP client works |
 | `network-cleanup-test.sh` | the network layer leaves nothing behind: the inbound filter answers and an exact name resolves while the command runs, and once the run has ended no HAProxy is left and `/etc/hosts` is byte-identical, through `phobos.sh`, the layer on its own, a timeout escalated to SIGKILL and two overlapping runs |
 
 `PHOBOS_HOME` names where Phobos is installed in the image, `/var/tmp/opt/core` by

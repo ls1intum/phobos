@@ -104,6 +104,7 @@ WRAPS=(
   -Wl,--wrap=bind
   -Wl,--wrap=if_nametoindex
   -Wl,--wrap=readlink
+  -Wl,--wrap=fopen
   -Wl,--wrap=sendto
   -Wl,--wrap=process_vm_writev
   -Wl,--wrap=recv

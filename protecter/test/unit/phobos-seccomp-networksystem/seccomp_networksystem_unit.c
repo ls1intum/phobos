@@ -250,6 +250,9 @@ struct behaviour {
     int notif_send_result;
     int readlink_kind;
     unsigned long long readlink_inode;
+    const char *fdinfo_text;    /* what the command's fdinfo file holds; null when it cannot be opened */
+    char fdinfo_path[48];       /* the fdinfo file last asked for */
+    unsigned int addfd_newfd_flags;     /* the descriptor flags of the last ADDFD */
     int fcntl_fails;
     int fcntl_calls;
     int fcntl_fail_at;          /* the 1-based fcntl call that fails; 0 never */
@@ -948,6 +951,21 @@ ssize_t __wrap_readlink(const char *path, char *buffer, size_t size) {
     return (ssize_t)length;
 }
 
+/* Serves the fdinfo file of the command's descriptor from the arranged text, so that no process of
+ * this host is ever read, and passes every other file through. */
+FILE *__real_fopen(const char *path, const char *mode);
+FILE *__wrap_fopen(const char *path, const char *mode) {
+    if (bx == NULL || strstr(path, "/fdinfo/") == NULL) {
+        return __real_fopen(path, mode);
+    }
+    snprintf(bx->fdinfo_path, sizeof(bx->fdinfo_path), "%s", path);
+    if (bx->fdinfo_text == NULL) {
+        errno = ENOENT;
+        return NULL;
+    }
+    return fmemopen((void *)(uintptr_t)bx->fdinfo_text, strlen(bx->fdinfo_text), "r");
+}
+
 int __wrap_connect(int fd, const struct sockaddr *address, socklen_t length) {
     bx->last_connect_descriptor = fd;
     bx->connect_calls++;
@@ -1553,6 +1571,7 @@ int __wrap_ioctl(int fd, unsigned long request, ...) {
     }
     if (request == SECCOMP_IOCTL_NOTIF_ADDFD) {
         bx->addfd_calls++;
+        bx->addfd_newfd_flags = ((const struct seccomp_notif_addfd *)argument)->newfd_flags;
         if (bx->notif_addfd_result != 0) {
             errno = bx->notif_addfd_result == FAKE_FAILS_TARGET_GONE ? ENOENT : EINVAL;
             return -1;
@@ -3621,6 +3640,51 @@ static void test_datagram_mediation(void) {
     test_datagram_connect();
 }
 
+/* Makes one allowed connection for a descriptor whose fdinfo file holds the text, or cannot be
+ * opened when the text is null, with the outward socket reported as blocking. */
+static void connect_over_descriptor(const char *fdinfo_text) {
+    struct sockaddr_in address;
+    memset(&address, 0, sizeof(address));
+    address.sin_family = AF_INET;
+    struct seccomp_notif_resp response;
+    reset_behaviour();
+    bx->fdinfo_text = fdinfo_text;
+    connect_on_behalf(FAKE_NOTIFY_DESCRIPTOR, &response, 1, FAKE_COMMAND_PID, FAKE_TARGET_DESCRIPTOR, AF_INET, (struct sockaddr *)&address, sizeof(address));
+}
+
+/* The injected socket keeps the two modes of the descriptor it replaces, each on its own, and
+ * takes neither from any other flag or from an fdinfo file that cannot be read. */
+static void test_connect_keeps_the_modes(void) {
+    char text[96];
+    connect_over_descriptor("pos:\t0\nflags:\t02\nmnt_id:\t9\n");
+    check("a blocking descriptor kept across exec stays both",
+          bx->addfd_calls == 1 && bx->addfd_newfd_flags == 0 && !(bx->fcntl_setfl_value & O_NONBLOCK));
+    check("the modes are read from the descriptor the command named",
+          strcmp(bx->fdinfo_path, "/proc/12345/fdinfo/5") == 0);
+
+    snprintf(text, sizeof(text), "pos:\t0\nflags:\t0%o\n", (unsigned int)(O_RDWR | O_NONBLOCK));
+    connect_over_descriptor(text);
+    check("a non-blocking descriptor stays non-blocking",
+          bx->addfd_calls == 1 && bx->addfd_newfd_flags == 0 && (bx->fcntl_setfl_value & O_NONBLOCK));
+
+    snprintf(text, sizeof(text), "pos:\t0\nflags:\t0%o\n", (unsigned int)(O_RDWR | O_CLOEXEC));
+    connect_over_descriptor(text);
+    check("a descriptor closed on exec stays closed on exec",
+          bx->addfd_newfd_flags == O_CLOEXEC && !(bx->fcntl_setfl_value & O_NONBLOCK));
+
+    snprintf(text, sizeof(text), "flags:\t0%o\n", (unsigned int)(O_RDWR | O_APPEND | O_NONBLOCK | O_CLOEXEC));
+    connect_over_descriptor(text);
+    check("both modes are kept together, and no other flag is",
+          bx->addfd_newfd_flags == O_CLOEXEC && bx->fcntl_setfl_value == O_NONBLOCK);
+
+    connect_over_descriptor("pos:\t0\n");
+    check("a file that names no flags leaves an ordinary socket",
+          bx->addfd_calls == 1 && bx->last_answer_error == 0 && bx->addfd_newfd_flags == 0);
+    connect_over_descriptor(NULL);
+    check("and so does one that cannot be opened",
+          bx->addfd_calls == 1 && bx->last_answer_error == 0 && bx->addfd_newfd_flags == 0);
+}
+
 /* Every way a connect made on the command's behalf can end. A poll result of 0 is a
  * timeout, and one of -1 is a poll error that is not EINTR. FAKE_FAILS_TARGET_GONE
  * stands for ENOENT: on addfd the command is gone, not our failure, and on send it is
@@ -3633,13 +3697,13 @@ static void test_connect_on_behalf_paths(void) {
 
     reset_behaviour();
     bx->socket_result = -1;
-    connect_on_behalf(FAKE_NOTIFY_DESCRIPTOR, &response, 1, FAKE_TARGET_DESCRIPTOR, AF_INET, (struct sockaddr *)&address, sizeof(address));
+    connect_on_behalf(FAKE_NOTIFY_DESCRIPTOR, &response, 1, FAKE_COMMAND_PID, FAKE_TARGET_DESCRIPTOR, AF_INET, (struct sockaddr *)&address, sizeof(address));
     check("a socket that cannot be made is reported", bx->last_answer_error == -EMFILE);
 
     reset_behaviour();
     bx->connect_result = -1;
     bx->connect_errno = ECONNREFUSED;
-    connect_on_behalf(FAKE_NOTIFY_DESCRIPTOR, &response, 1, FAKE_TARGET_DESCRIPTOR, AF_INET, (struct sockaddr *)&address, sizeof(address));
+    connect_on_behalf(FAKE_NOTIFY_DESCRIPTOR, &response, 1, FAKE_COMMAND_PID, FAKE_TARGET_DESCRIPTOR, AF_INET, (struct sockaddr *)&address, sizeof(address));
     check("a refused connection is reported as its errno", bx->last_answer_error == -ECONNREFUSED);
 
     reset_behaviour();
@@ -3648,7 +3712,7 @@ static void test_connect_on_behalf_paths(void) {
     bx->poll_result = 1;
     bx->poll_revents = POLLOUT;
     bx->getsockopt_so_error = 0;
-    connect_on_behalf(FAKE_NOTIFY_DESCRIPTOR, &response, 1, FAKE_TARGET_DESCRIPTOR, AF_INET, (struct sockaddr *)&address, sizeof(address));
+    connect_on_behalf(FAKE_NOTIFY_DESCRIPTOR, &response, 1, FAKE_COMMAND_PID, FAKE_TARGET_DESCRIPTOR, AF_INET, (struct sockaddr *)&address, sizeof(address));
     check("a connection that completes after polling is injected",
           bx->addfd_calls == 1 && bx->last_answer_error == 0);
 
@@ -3656,14 +3720,14 @@ static void test_connect_on_behalf_paths(void) {
     bx->connect_result = -1;
     bx->connect_errno = EINPROGRESS;
     bx->poll_result = 0;
-    connect_on_behalf(FAKE_NOTIFY_DESCRIPTOR, &response, 1, FAKE_TARGET_DESCRIPTOR, AF_INET, (struct sockaddr *)&address, sizeof(address));
+    connect_on_behalf(FAKE_NOTIFY_DESCRIPTOR, &response, 1, FAKE_COMMAND_PID, FAKE_TARGET_DESCRIPTOR, AF_INET, (struct sockaddr *)&address, sizeof(address));
     check("a connection that times out is reported", bx->last_answer_error == -ETIMEDOUT);
 
     reset_behaviour();
     bx->connect_result = -1;
     bx->connect_errno = EINPROGRESS;
     bx->poll_result = -1;
-    connect_on_behalf(FAKE_NOTIFY_DESCRIPTOR, &response, 1, FAKE_TARGET_DESCRIPTOR, AF_INET, (struct sockaddr *)&address, sizeof(address));
+    connect_on_behalf(FAKE_NOTIFY_DESCRIPTOR, &response, 1, FAKE_COMMAND_PID, FAKE_TARGET_DESCRIPTOR, AF_INET, (struct sockaddr *)&address, sizeof(address));
     check("a poll error while connecting is reported", bx->last_answer_error == -ECONNREFUSED);
 
     reset_behaviour();
@@ -3672,7 +3736,7 @@ static void test_connect_on_behalf_paths(void) {
     bx->poll_result = 1;
     bx->poll_revents = POLLOUT;
     bx->getsockopt_so_error = ECONNREFUSED;
-    connect_on_behalf(FAKE_NOTIFY_DESCRIPTOR, &response, 1, FAKE_TARGET_DESCRIPTOR, AF_INET, (struct sockaddr *)&address, sizeof(address));
+    connect_on_behalf(FAKE_NOTIFY_DESCRIPTOR, &response, 1, FAKE_COMMAND_PID, FAKE_TARGET_DESCRIPTOR, AF_INET, (struct sockaddr *)&address, sizeof(address));
     check("a socket error found after polling is reported", bx->last_answer_error == -ECONNREFUSED);
 
     reset_behaviour();
@@ -3681,7 +3745,7 @@ static void test_connect_on_behalf_paths(void) {
     bx->poll_eintr_once = 1;
     bx->poll_result = 1;
     bx->poll_revents = POLLOUT;
-    connect_on_behalf(FAKE_NOTIFY_DESCRIPTOR, &response, 1, FAKE_TARGET_DESCRIPTOR, AF_INET, (struct sockaddr *)&address, sizeof(address));
+    connect_on_behalf(FAKE_NOTIFY_DESCRIPTOR, &response, 1, FAKE_COMMAND_PID, FAKE_TARGET_DESCRIPTOR, AF_INET, (struct sockaddr *)&address, sizeof(address));
     check("poll retries on EINTR", bx->addfd_calls == 1);
 
     reset_behaviour();
@@ -3690,17 +3754,17 @@ static void test_connect_on_behalf_paths(void) {
     bx->poll_result = 1;
     bx->poll_revents = POLLOUT;
     bx->getsockopt_result = -1;
-    connect_on_behalf(FAKE_NOTIFY_DESCRIPTOR, &response, 1, FAKE_TARGET_DESCRIPTOR, AF_INET, (struct sockaddr *)&address, sizeof(address));
+    connect_on_behalf(FAKE_NOTIFY_DESCRIPTOR, &response, 1, FAKE_COMMAND_PID, FAKE_TARGET_DESCRIPTOR, AF_INET, (struct sockaddr *)&address, sizeof(address));
     check("a getsockopt failure is reported", bx->last_answer_error == -EINVAL);
 
     reset_behaviour();
     bx->notif_addfd_result = -1;
-    connect_on_behalf(FAKE_NOTIFY_DESCRIPTOR, &response, 1, FAKE_TARGET_DESCRIPTOR, AF_INET, (struct sockaddr *)&address, sizeof(address));
+    connect_on_behalf(FAKE_NOTIFY_DESCRIPTOR, &response, 1, FAKE_COMMAND_PID, FAKE_TARGET_DESCRIPTOR, AF_INET, (struct sockaddr *)&address, sizeof(address));
     check("an addfd failure is reported", bx->last_answer_error == -EINVAL);
 
     reset_behaviour();
     bx->notif_addfd_result = FAKE_FAILS_TARGET_GONE;
-    connect_on_behalf(FAKE_NOTIFY_DESCRIPTOR, &response, 1, FAKE_TARGET_DESCRIPTOR, AF_INET, (struct sockaddr *)&address, sizeof(address));
+    connect_on_behalf(FAKE_NOTIFY_DESCRIPTOR, &response, 1, FAKE_COMMAND_PID, FAKE_TARGET_DESCRIPTOR, AF_INET, (struct sockaddr *)&address, sizeof(address));
     check("an addfd on a vanished command is not answered", bx->answers == 0);
 
     reset_behaviour();
@@ -6054,6 +6118,7 @@ int main(void) {
     test_datagram_mediation();
     test_resolve_mode();
     test_connect_on_behalf_paths();
+    test_connect_keeps_the_modes();
     test_broker_handoff();
     test_supervise_loop();
     test_argument_errors();
