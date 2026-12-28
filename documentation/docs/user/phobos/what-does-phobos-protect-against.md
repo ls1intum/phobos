@@ -59,7 +59,7 @@ allow-list in two places, with a third for host names:
   these rules with `--close-bind`, and a row for port 0 grants only a port the kernel chooses.
 - **The egress broker** enforces a rule that names a host. The network layer starts it
   automatically for such a rule. It reads the Transport Layer Security (TLS) host name from the
-  ClientHello, which the guard cannot see, and for an exact name it resolves the name itself and
+  ClientHello, which the guard cannot see. It resolves a name or a subdomain of it itself and
   connects only to that address.
 
 A listener is bounded from the other direction: `[bind]` names the local ports the command may
@@ -72,7 +72,8 @@ from this host or from a peer a `udp` `[connect]` rule names. Two runs go withou
 has a `udp` rule whose host the guard cannot tie to an address. The other runs on a kernel that
 refuses socket filters on datagram sockets, and says so on standard error. The command cannot move a socket off
 loopback or open its error queue: the guard refuses `SO_BINDTODEVICE`, `SO_BINDTOIFINDEX`,
-`IP_RECVERR` and `IPV6_RECVERR`. None of this needs a container without a network.
+`IP_RECVERR` and `IPV6_RECVERR`. In a run with a name responder it answers the last two on a UDP
+socket as done without setting them. None of this needs a container without a network.
 
 ## The clock
 

@@ -4,11 +4,16 @@
 #ifndef PHOBOS_CONNECT_GUARD_OPTIONS_H
 #define PHOBOS_CONNECT_GUARD_OPTIONS_H
 
+#include "phobos-seccomp-networksystem-name-responder.h"
+
 /* The command to supervise, the rules file, the optional broker endpoint, --verbose, whether
  * a socket that was never bound may listen (--allow-ephemeral-listen) and whether one may connect
  * or send a datagram (--allow-ephemeral-udp-bind), which the kernel then gives a port of its own
  * choosing. With --resolve the guard supervises nothing: it looks up the host names that follow
- * the -- through the resolver --resolver names, and command then holds those names.
+ * the -- through the resolver --resolver names, and command then holds those names. With
+ * --answer-names it supervises nothing either: it answers lookups of the names that follow the --.
+ * name_responder (--name-responder) is where such an answering guard listens, and nameservers
+ * (--nameserver, once each) are the ones whose lookups go to it.
  *
  * The rest is what the denial reporter needs. landlock_bin is the enforcer the layers named
  * (--landlock-bin), which arms the reporter. report_filesystem (--report-filesystem) has the guard
@@ -25,6 +30,10 @@ struct guard_options {
     bool allow_ephemeral_udp_bind;
     bool resolve;
     const char *resolver_endpoint;
+    bool answer_names;
+    const char *name_responder;
+    const char *nameservers[NAMESERVERS_MAXIMUM];
+    size_t nameserver_count;
     const char *landlock_bin;
     bool report_filesystem;
     bool group_lock_above;

@@ -77,6 +77,9 @@ process. Three things sit outside that:
   host is held to the addresses the name had when the run began, because a datagram carries no
   Transport Layer Security (TLS) host name to check. An address the name gains later is not
   reachable through that rule, and the container's isolation is the boundary beyond it.
+- **What a domain's owner does with a name rule.** A `tcp` rule for a name covers every subdomain. The
+  broker looks a subdomain up at the domain's own nameservers, so the command can hand data to them
+  in the labels it asks for. A rule for a shared suffix such as `github.io` trusts every tenant.
 - **What still reaches a socket from outside.** The connect guard pins every listener to the
   loopback device and filters what a datagram socket receives. Six things remain:
   - A datagram that spoofs the address of a peer a `udp` rule names gets in, since UDP has no

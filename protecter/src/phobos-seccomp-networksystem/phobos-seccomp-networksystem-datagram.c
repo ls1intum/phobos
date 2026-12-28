@@ -4,6 +4,7 @@
 #include "phobos-seccomp-networksystem-destination.h"
 #include "phobos-seccomp-networksystem-diagnostics.h"
 #include "phobos-seccomp-networksystem-held-sockets.h"
+#include "phobos-seccomp-networksystem-name-responder.h"
 #include "phobos-seccomp-networksystem-report.h"
 #include "phobos-seccomp-networksystem-rules.h"
 #include "phobos-seccomp-networksystem-seccomp-compat.h"
@@ -459,6 +460,22 @@ void service_datagram_connect(int notify_descriptor, struct seccomp_notif_resp *
         return;
     }
     if (connect(held, (const struct sockaddr *)address, length) != 0) {
+        answer(notify_descriptor, response, id, 0, -errno);
+        return;
+    }
+    answer(notify_descriptor, response, id, 0, 0);
+}
+
+void service_lookup_connect(int notify_descriptor, struct seccomp_notif_resp *response,
+                            __u64 id, uint64_t inode) {
+    int held = use_held_socket(inode);
+    if (held < 0) {
+        log_verbose("refusing a name lookup on a socket this guard no longer holds");
+        answer(notify_descriptor, response, id, 0, -EACCES);
+        return;
+    }
+    const struct sockaddr_in *responder = name_responder_address();
+    if (connect(held, (const struct sockaddr *)responder, sizeof(*responder)) != 0) {
         answer(notify_descriptor, response, id, 0, -errno);
         return;
     }

@@ -383,6 +383,12 @@ the real addresses the name had at the start for a `udp` rule, which a name held
 rule gets instead of the placeholder. A name the policy does not mention
 gets no such entry.
 
+A subdomain of a name in a `tcp` rule resolves to the placeholder too, through a name responder the
+network layer starts. In such a run a name no rule covers fails as an unknown host, with no
+`Phobos Security Error` line, because the lookup got an answer. A program whose resolver sends
+without connecting its UDP socket first, as musl does, cannot resolve a subdomain. Name the exact
+host for it.
+
 ## A server's first bytes arrive five seconds late
 
 Where a stream `[connect]` rule names a host, the connect guard hands every allowed stream

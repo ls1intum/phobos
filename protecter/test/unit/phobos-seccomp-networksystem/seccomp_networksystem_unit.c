@@ -57,6 +57,7 @@
 #include "../../../src/phobos-seccomp-networksystem/phobos-seccomp-networksystem-child.h"
 #include "../../../src/phobos-seccomp-networksystem/phobos-seccomp-networksystem-destination.h"
 #include "../../../src/phobos-seccomp-networksystem/phobos-seccomp-networksystem-held-sockets.h"
+#include "../../../src/phobos-seccomp-networksystem/phobos-seccomp-networksystem-name-responder.h"
 #include "../../../src/phobos-seccomp-networksystem/phobos-seccomp-networksystem-receive-filter.h"
 #include "../../../src/phobos-seccomp-networksystem/phobos-seccomp-networksystem-socket-types.h"
 #include "../../../src/phobos-seccomp-networksystem/phobos-seccomp-networksystem-report.h"
@@ -333,6 +334,11 @@ struct behaviour {
     int dns_poke_second;        /* the byte after it, which a pointer needs as its second half */
     int dns_record_class;       /* when not zero, the class of the records in the reply */
     int recv_fails;
+    /* the name responder's socket: an interruption, then one query, then an error that ends the mode */
+    int recvfrom_calls;
+    unsigned char lookup[512];
+    size_t lookup_length;
+    unsigned char last_reply[512];
     int getrandom_fails;
     int getrandom_eintr_once;
     int getrandom_short_once;   /* when set, the next call fills one byte only */
@@ -429,6 +435,7 @@ static void reset_behaviour(void) {
     held_sockets_reset_for_tests();
     ephemeral_listen_reset_for_tests();
     ephemeral_udp_bind_reset_for_tests();
+    name_responder_reset_for_tests();
     bx->getsockname_family = AF_INET;
     bx->bound_port = FAKE_KERNEL_PORT;
     snprintf(bx->bound_device, sizeof(bx->bound_device), "lo");
@@ -1003,7 +1010,9 @@ ssize_t __wrap_send(int fd, const void *buffer, size_t length, int flags) {
 ssize_t __wrap_sendto(int fd, const void *buffer, size_t length, int flags,
                       const struct sockaddr *address, socklen_t address_length) {
     (void)fd;
-    (void)buffer;
+    if (bx->recvfrom_calls > 0 && length <= sizeof(bx->last_reply)) {
+        memcpy(bx->last_reply, buffer, length);
+    }
     bx->sendto_calls++;
     bx->last_sendto_length = length;
     bx->last_sendto_flags = flags;
@@ -1028,6 +1037,23 @@ ssize_t __wrap_sendto(int fd, const void *buffer, size_t length, int flags,
         return -1;
     }
     return bx->sendto_result > 0 ? bx->sendto_result : (ssize_t)length;
+}
+
+/* What the name responder receives: nothing at first, because a signal came, then the arranged query,
+ * then an error, so the mode ends. */
+ssize_t __wrap_recvfrom(int fd, void *buffer, size_t length, int flags, struct sockaddr *from, socklen_t *from_length) {
+    (void)fd;
+    (void)flags;
+    bx->recvfrom_calls++;
+    if (bx->recvfrom_calls != 2) {
+        errno = bx->recvfrom_calls == 1 ? EINTR : EBADF;
+        return -1;
+    }
+    memset(from, 0, *from_length);
+    from->sa_family = AF_INET;
+    size_t take = bx->lookup_length < length ? bx->lookup_length : length;
+    memcpy(buffer, bx->lookup, take);
+    return (ssize_t)take;
 }
 
 /* The length of a sent message written back into the command's vector: recorded, in order. */
@@ -3610,6 +3636,243 @@ static void test_resolve_mode(void) {
     check("a normal call is not in resolve mode", !parsed.resolve && parsed.resolver_endpoint == NULL);
 }
 
+/* Writes a standard query for a name, given as DNS labels, into out and answers its length. */
+static size_t make_lookup(unsigned char *out, const char *labels, size_t labels_length, unsigned char type,
+                          unsigned char klass) {
+    static const unsigned char header[] = { 0x12, 0x34, 0x01, 0, 0, 1, 0, 0, 0, 0, 0, 0 };
+    memcpy(out, header, sizeof(header));
+    size_t at = sizeof(header);
+    memcpy(out + at, labels, labels_length);
+    at += labels_length;
+    const unsigned char tail[] = { 0, 0, type, 0, klass };
+    memcpy(out + at, tail, sizeof(tail));
+    return at + sizeof(tail);
+}
+
+/* The names every responder case is started with. */
+static char *responder_names[] = { "example.com", "Host.Example.Org", NULL };
+
+/* The reply the last lookup got, and the response code it carries. */
+static unsigned char lookup_reply[NAME_REPLY_MAXIMUM];
+
+/* Looks a name up and answers the length of the reply. */
+static size_t look_name_up(const char *labels, size_t labels_length, unsigned char type, unsigned char klass) {
+    unsigned char query[600];
+    size_t length = make_lookup(query, labels, labels_length, type, klass);
+    return answer_name_query(query, length, responder_names, lookup_reply);
+}
+#define LOOK_UP(labels, type, klass) look_name_up(labels, sizeof(labels) - 1, type, klass)
+
+/* Whether the last reply holds one address, the placeholder's. */
+static bool replied_placeholder(size_t length) {
+    static const unsigned char placeholder[] = { 127, 0, 0, 2 };
+    return length > 4 && (lookup_reply[3] & 0x0f) == 0 && lookup_reply[7] == 1
+           && memcmp(lookup_reply + length - 4, placeholder, 4) == 0;
+}
+
+/* Whether the last reply says the name does not exist, with no record. */
+static bool replied_unknown(size_t length) {
+    return length > 0 && (lookup_reply[3] & 0x0f) == 3 && lookup_reply[7] == 0;
+}
+
+static void test_name_answers(void) {
+    check("a lookup of a subdomain, at any depth and in any case, gets the placeholder",
+          replied_placeholder(LOOK_UP("\3api\7example\3com", 1, 1))
+              && replied_placeholder(LOOK_UP("\1a\1b\7EXAMPLE\3Com", 1, 1))
+              && replied_placeholder(LOOK_UP("\3api\4host\7example\3org", 1, 1)));
+    check("and the reply repeats the id, keeps recursion desired and is marked a response",
+          lookup_reply[0] == 0x12 && lookup_reply[1] == 0x34 && lookup_reply[2] == 0x81 && lookup_reply[5] == 1);
+    check("a lookup of the name itself gets the placeholder too",
+          replied_placeholder(LOOK_UP("\7example\3com", 1, 1)));
+    check("a name that only ends in the same letters, holds the name inside, or lies above it does not exist",
+          replied_unknown(LOOK_UP("\12notexample\3com", 1, 1))
+              && replied_unknown(LOOK_UP("\7example\3com\4evil\3org", 1, 1))
+              && replied_unknown(LOOK_UP("\3com", 1, 1)) && replied_unknown(LOOK_UP("", 1, 1)));
+    check("a dot inside a label is not a label boundary",
+          replied_unknown(LOOK_UP("\13example.com", 1, 1)) && replied_unknown(LOOK_UP("\13api.example\3com", 1, 1)));
+    size_t length = LOOK_UP("\3api\7example\3com", 28, 1);
+    check("another record type of a covered name gets an empty answer, not a missing name",
+          length > 0 && (lookup_reply[3] & 0x0f) == 0 && lookup_reply[7] == 0);
+    check("a class other than the Internet's is not covered",
+          replied_unknown(LOOK_UP("\3api\7example\3com", 1, 3)));
+
+    unsigned char query[600];
+    size_t whole = make_lookup(query, "\3api\7example\3com", 16, 1, 1);
+    bool any_cut_answered = false;
+    for (size_t cut = 0; cut < whole; cut++) {
+        any_cut_answered |= answer_name_query(query, cut, responder_names, lookup_reply) != 0;
+    }
+    check("a query cut short anywhere gets no reply", !any_cut_answered);
+    query[2] = 0x81;
+    bool response_answered = answer_name_query(query, whole, responder_names, lookup_reply) != 0;
+    query[2] = 0x29;
+    bool opcode_answered = answer_name_query(query, whole, responder_names, lookup_reply) != 0;
+    query[2] = 0x01;
+    query[5] = 2;
+    bool two_answered = answer_name_query(query, whole, responder_names, lookup_reply) != 0;
+    check("a response, another opcode and two questions get no reply",
+          !response_answered && !opcode_answered && !two_answered);
+    check("a compression pointer in the question gets no reply", LOOK_UP("\300\14", 1, 1) == 0);
+    char longest[256];
+    for (size_t at = 0; at < sizeof(longest); at++) {
+        longest[at] = at % 64 == 0 ? 63 : 'a';
+    }
+    check("a name longer than a name may be gets no reply", look_name_up(longest, sizeof(longest), 1, 1) == 0);
+}
+
+/* Runs the answer mode until the arranged receive error ends it, and keeps what it wrote. */
+static int run_responder(void) {
+    FILE *out = tmpfile();
+    if (out == NULL) {
+        perror("tmpfile");
+        exit(HARNESS_SETUP_FAILURE);
+    }
+    int status = run_answer_mode(responder_names, out);
+    rewind(out);
+    size_t length = fread(dns_output, 1, sizeof(dns_output) - 1, out);
+    dns_output[length] = '\0';
+    fclose(out);
+    return status;
+}
+
+static void test_answer_mode(void) {
+    reset_behaviour();
+    bx->lookup_length = make_lookup(bx->lookup, "\3api\7example\3com", 16, 1, 1);
+    int status = run_responder();
+    char expected[64];
+    snprintf(expected, sizeof(expected), "127.0.0.1:%d\n", FAKE_KERNEL_PORT);
+    check("the answer mode writes where it listens, on a port the kernel picked",
+          strcmp(dns_output, expected) == 0 && bx->bind_calls == 1);
+    check("it answers the query, and ends with the setup status only when it can no longer receive",
+          status == EXIT_CODE_SETUP_ERROR && bx->recvfrom_calls == 3 && bx->sendto_calls == 1
+              && bx->last_reply[7] == 1);
+
+    reset_behaviour();
+    bx->lookup_length = 4;
+    (void)run_responder();
+    check("a packet that is no query is not answered", bx->sendto_calls == 0);
+
+    reset_behaviour();
+    bx->lookup_length = make_lookup(bx->lookup, "\3api\7example\3com", 16, 1, 1);
+    bx->sendto_result = -1;
+    bx->sendto_errno = EAGAIN;
+    set_verbose(true);
+    (void)run_responder();
+    check("an answer that cannot be sent does not end the mode", bx->recvfrom_calls == 3);
+
+    reset_behaviour();
+    bx->socket_result = -1;
+    bool no_socket = run_responder() == EXIT_CODE_SETUP_ERROR && dns_output[0] == '\0';
+    reset_behaviour();
+    bx->bind_result = -1;
+    bool no_bind = run_responder() == EXIT_CODE_SETUP_ERROR && dns_output[0] == '\0';
+    reset_behaviour();
+    bx->getsockname_result = -1;
+    bool no_name = run_responder() == EXIT_CODE_SETUP_ERROR && dns_output[0] == '\0';
+    check("a responder that cannot listen says so and writes no address", no_socket && no_bind && no_name);
+
+    reset_behaviour();
+    char *answering[] = { "guard", "--answer-names", "--", "example.com", NULL };
+    check("the program in answer mode ends with the mode's status", run_main(answering) == EXIT_CODE_SETUP_ERROR);
+}
+
+/* Arranges a datagram connect to 127.0.0.1:port, on a socket with no source port and no rule for it,
+ * in a run whose nameservers are 127.0.0.1 and an IPv6 one. */
+static void arrange_lookup_connect(uint16_t port) {
+    reset_behaviour();
+    arrange_held_datagram(__NR_connect);
+    bx->notif_recv_family = AF_INET;
+    bx->notif_recv_port = port;
+    bx->getsockname_port = 0;
+    (void)configure_name_responder("127.0.0.1:5353");
+    (void)add_redirected_nameserver("2001:db8::53");
+    (void)add_redirected_nameserver("127.0.0.1");
+}
+
+static void test_lookup_redirection(void) {
+    arrange_lookup_connect(53);
+    service_once();
+    check("a lookup no rule grants goes to the responder, with no source port granted",
+          bx->last_answer_error == 0 && bx->connect_calls == 1 && bx->last_connect_port == 5353
+              && bx->last_connect_descriptor == HELD_DATAGRAM_DESCRIPTOR);
+
+    arrange_lookup_connect(54);
+    service_once();
+    check("another port of the nameserver is refused", bx->last_answer_error == -EACCES && bx->connect_calls == 0);
+
+    arrange_lookup_connect(53);
+    name_responder_reset_for_tests();
+    (void)configure_name_responder("127.0.0.1:5353");
+    (void)add_redirected_nameserver("127.0.0.53");
+    service_once();
+    check("port 53 of an address that is no nameserver of the run is refused",
+          bx->last_answer_error == -EACCES && bx->connect_calls == 0);
+
+    arrange_lookup_connect(53);
+    configure_ephemeral_udp_bind(true);
+    remember_rule("127.0.0.1", "53", true);
+    service_once();
+    check("a udp rule that grants the nameserver wins, and the nameserver itself is asked",
+          bx->last_answer_error == 0 && bx->last_connect_port == 53);
+
+    arrange_lookup_connect(53);
+    release_held_socket(HELD_DATAGRAM_INODE);
+    service_once();
+    check("a lookup on a socket the supervisor does not hold is refused",
+          bx->last_answer_error == -EACCES && bx->connect_calls == 0);
+
+    arrange_lookup_connect(53);
+    bx->connect_result = -1;
+    bx->connect_errno = EAFNOSUPPORT;
+    service_once();
+    check("an error of the connect to the responder is the command's answer", bx->last_answer_error == -EAFNOSUPPORT);
+
+    arrange_lookup_connect(53);
+    bx->notif_recv_nr = __NR_sendto;
+    service_once();
+    check("a send that names the nameserver without a connect is refused",
+          bx->last_answer_error == -EACCES && bx->sendto_calls == 0);
+
+    reset_behaviour();
+    struct in6_addr v6;
+    inet_pton(AF_INET6, "2001:db8::53", &v6);
+    struct destination where = { .family = AF_INET6, .port = 53, .address = &v6 };
+    (void)add_redirected_nameserver("2001:db8::53");
+    bool without_responder = is_redirected_lookup(&where);
+    (void)configure_name_responder("127.0.0.1:5353");
+    check("an IPv6 nameserver is redirected too, and none without a responder",
+          !without_responder && is_redirected_lookup(&where));
+    name_responder_reset_for_tests();
+    check("a responder that is no IPv4 address and port is not taken",
+          !configure_name_responder("[::1]:5353") && !configure_name_responder("example.com:53"));
+    bool all_taken = add_redirected_nameserver("fe80::1%eth0");
+    for (size_t index = 0; index < NAMESERVERS_MAXIMUM; index++) {
+        all_taken &= add_redirected_nameserver("192.0.2.53");
+    }
+    check("a nameserver with a zone is left out, and the table takes no more than it holds",
+          all_taken && !add_redirected_nameserver("192.0.2.54"));
+}
+
+static void test_responder_options(void) {
+    struct guard_options parsed;
+    char *redirecting[] = { "guard", "--name-responder", "127.0.0.1:5353", "--nameserver", "192.0.2.53",
+                            "--nameserver", "192.0.2.54", "--", "cmd", NULL };
+    parse_arguments(9, redirecting, &parsed);
+    check("--name-responder and every --nameserver are read",
+          strcmp(parsed.name_responder, "127.0.0.1:5353") == 0 && parsed.nameserver_count == 2
+              && strcmp(parsed.nameservers[1], "192.0.2.54") == 0 && !parsed.answer_names);
+    char *dangling_responder[] = { "guard", "--name-responder", NULL };
+    char *dangling_nameserver[] = { "guard", "--nameserver", NULL };
+    check("either with no value is a usage error",
+          run_main(dangling_responder) == EXIT_CODE_USAGE && run_main(dangling_nameserver) == EXIT_CODE_USAGE);
+    char *unusable[] = { "guard", "--name-responder", "nonsense", "--", "cmd", NULL };
+    reset_behaviour();
+    check("a responder the guard cannot read refuses the run", run_main(unusable) == EXIT_CODE_SETUP_ERROR);
+    reset_behaviour();
+    bx->fork_result = FAKE_CHILD_PID;
+    check("a run with a responder is supervised like any other", run_main(redirecting) == 0);
+}
+
 /* The datagram sends and connects are made by the supervisor and never continued in the command,
  * so a second thread cannot change the destination after it was judged. */
 static void test_datagram_mediation(void) {
@@ -6026,6 +6289,36 @@ static void test_socket_option_filter(void) {
               && strstr(out, "0 in the filesystem layer, 1 in the network layer and 0 in the timeout layer") != NULL);
 }
 
+/* Runs one setsockopt of the command on a socket of the given type and answers the error it got. */
+static int option_answer_in_lookup_run(int level, int name, uint8_t type) {
+    bx->notif_recv_nr = __NR_setsockopt;
+    bx->notif_option_level = level;
+    bx->notif_option_name = name;
+    bx->readlink_inode = HELD_DATAGRAM_INODE;
+    record_socket_type(HELD_DATAGRAM_INODE, type);
+    capture_stderr_begin();
+    service_once();
+    (void)capture_stderr_end();
+    return bx->last_answer_error;
+}
+
+static void test_lookup_error_queue(void) {
+    reset_behaviour();
+    (void)configure_name_responder("127.0.0.1:5353");
+    int v4 = option_answer_in_lookup_run(IPPROTO_IP, IP_RECVERR, FD_TYPE_DGRAM);
+    int v6 = option_answer_in_lookup_run(IPPROTO_IPV6, IPV6_RECVERR, FD_TYPE_DGRAM);
+    check("with a name responder a datagram socket's error queue is answered as done, but never set or continued",
+          v4 == 0 && v6 == 0 && bx->setsockopt_calls == 0
+              && bx->last_answer_flags != SECCOMP_USER_NOTIF_FLAG_CONTINUE);
+    check("while SO_BINDTODEVICE stays refused", option_answer_in_lookup_run(SOL_SOCKET, SO_BINDTODEVICE, FD_TYPE_DGRAM) == -EACCES);
+    reset_behaviour();
+    (void)configure_name_responder("127.0.0.1:5353");
+    check("and so does the error queue of a stream socket",
+          option_answer_in_lookup_run(IPPROTO_IP, IP_RECVERR, FD_TYPE_STREAM) == -EACCES);
+    reset_behaviour();
+    check("and that of a datagram socket in a run with no name responder",
+          option_answer_in_lookup_run(IPPROTO_IP, IP_RECVERR, FD_TYPE_DGRAM) == -EACCES);
+}
 
 int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -6053,6 +6346,10 @@ int main(void) {
     test_listen_closure();
     test_datagram_mediation();
     test_resolve_mode();
+    test_name_answers();
+    test_answer_mode();
+    test_lookup_redirection();
+    test_responder_options();
     test_connect_on_behalf_paths();
     test_broker_handoff();
     test_supervise_loop();
@@ -6081,6 +6378,7 @@ int main(void) {
     test_datagram_socket_filtered();
     test_listen_pinned_to_loopback();
     test_socket_option_filter();
+    test_lookup_error_queue();
 
     printf("\n%d passed, %d failed\n", passed, failed);
     return failed == 0 ? 0 : 1;

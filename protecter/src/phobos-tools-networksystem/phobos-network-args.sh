@@ -116,7 +116,7 @@ refuse_wildcard_host_name() {
   [[ "$host" == *"*"* && "$host" != "*" ]] || return 0
   local where=""
   if [[ -n "${PARSE_LOCATION:-}" ]]; then where=" Found in ${PARSE_LOCATION}."; fi
-  report "Policy invalid: ${host@Q} in [connect] is a wildcard host name. A name is enforced by resolving it, which a wildcard cannot be, so it would only match the name the command presents and constrain nothing about where it connects. Name the exact host, an address, a CIDR range or '*'.${where} (PHB-EPOLICY)"
+  report "Policy invalid: ${host@Q} in [connect] is a wildcard host name. A name is enforced by resolving it, which a wildcard cannot be, so it would only match the name the command presents and constrain nothing about where it connects. Write the name without the star, which covers its subdomains over tcp, or an address, a CIDR range or '*'.${where} (PHB-EPOLICY)"
   exit "${PHB_EPOLICY}"
 }
 

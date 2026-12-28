@@ -542,6 +542,14 @@ EOF2
   if grep -q "$page" "$PM_OUT" && (( $(hits "$decoy_log" SERVER-GOT) == decoy_before )); then ok "an allowed TLS name with a forged destination reaches the backend the resolver named, never the decoy it was aimed at"; else bad "a forged destination cannot redirect the connection" "decoy $(hits "$decoy_log" SERVER-GOT) vs $decoy_before; $(pm_describe)"; fi
   request "allowed.example:${TLS_PORT}" "-servername ALLOWED.EXAMPLE"
   if grep -q "$page" "$PM_OUT"; then ok "the TLS name is matched without regard to case, as names are"; else bad "the TLS name is matched without regard to case" "$(pm_describe)"; fi
+  request "api.allowed.example:${TLS_PORT}" "-servername api.allowed.example"
+  if grep -q "$page" "$PM_OUT"; then ok "a subdomain of the allowed name resolves for the command and reaches the backend"; else bad "a subdomain of the allowed name reaches the backend" "$(pm_describe)"; fi
+  request "notallowed.example:${TLS_PORT}" "-servername notallowed.example"
+  if grep -q '^CLIENT-DONE' "$PM_OUT" && ! grep -q '^CONNECTED' "$PM_OUT"; then ok "a name that only ends in the same letters does not resolve for the command"; else bad "a lookalike name does not resolve" "$(pm_describe)"; fi
+  request "allowed.example:${TLS_PORT}" "-servername notallowed.example"
+  if grep -q '^CONNECTED' "$PM_OUT" && grep -q '^CLIENT-DONE' "$PM_OUT" && ! grep -q "$page" "$PM_OUT"; then ok "and is cut off as a TLS name"; else bad "a lookalike TLS name is cut off" "$(pm_describe)"; fi
+  leftover="$(pgrep -f -- '--answer-names' || true)"
+  if [[ -z "$leftover" ]]; then ok "no name responder outlives its run"; else bad "no name responder outlives its run" "$leftover"; fi
 fi
 
 finish

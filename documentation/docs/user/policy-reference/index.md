@@ -112,7 +112,7 @@ configuration, and three of its entries are worth knowing about before you copy 
   shipped base policies.** Each names three loopback rules with no port. The run starts, and the
   connect guard alone enforces the port, because Landlock cannot keep loopback open on every
   port and close the rest.
-- **The exact host name needs `--resolver`**, or the network layer refuses the run. It and the
+- **The host name covers its subdomains and needs `--resolver`**, or the network layer refuses the run. It and the
   `[accept]` rule both start HAProxy, so the run needs `haproxy` installed and a container with a
   network, which replaces the `--network none` default.
 - **The kernel holds the port of the two `udp` rules only from Landlock version 10.** Below it
