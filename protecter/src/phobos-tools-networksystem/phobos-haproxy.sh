@@ -553,7 +553,8 @@ start_egress_broker() {
 # binary in its answer mode, started outside the sandbox and before the command like the broker, and it
 # must be called plainly for the same reason. It picks its port itself and writes it to a scratch file
 # once it listens. Returns non-zero when it does not come up. Takes the specification directory, the
-# guard binary, the two variable names, then the host names.
+# guard binary, the two variable names, then the host names. The two outputs are namerefs the caller
+# reads, which shellcheck cannot see from here, so it takes them for unused.
 # shellcheck disable=SC2034
 start_name_responder() {
   local spec_dir="$1"
