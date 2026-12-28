@@ -105,20 +105,24 @@ echo
 echo "== an IP literal and a CIDR range become destination acls, not SNI =="
 out="$(emit "192.0.2.10 443
 104.16.0.0/12 443")"
-has "the literal and the range are destination addresses" "$out" "acl allowed_dst dst -m ip 104.16.0.0/12 192.0.2.10"
-has "an allowed destination routes to the destination backend" "$out" "use_backend to_dst if allowed_dst"
+has "the literal and the range are destination addresses" "$out" "acl allowed_dst_p443 dst -m ip 104.16.0.0/12 192.0.2.10"
+has "an allowed destination routes to the destination backend" "$out" "use_backend to_dst if allowed_port_p443 allowed_dst_p443"
 has "no SNI acl is emitted for addresses" "$out" "!req.ssl_sni"
 
 echo
-echo "== a star host routes every connection to the destination =="
+echo "== a star host allows every destination, on the port its rule names =="
 out="$(emit "* 443")"
-has "any host routes to the destination backend by default" "$out" "default_backend to_dst"
-has "no refuse backend is the default for any-host" "$out" "!default_backend refuse"
+has "any host is every IPv4 and IPv6 destination" "$out" "acl allowed_dst_p443 dst -m ip 0.0.0.0/0 ::/0"
+has "any host routes to the destination backend on its port" "$out" "use_backend to_dst if allowed_port_p443 allowed_dst_p443"
+has "every other port is still refused" "$out" "default_backend refuse"
+out="$(emit "* *")"
+has "any host with no port is held to no port, as written" "$out" "use_backend to_dst if allowed_dst_pany"
+has "and has no port acl" "$out" "!allowed_port_"
 
 echo
 echo "== localhost is loopback, not a name the broker resolves =="
 out="$(emit "localhost 443")"
-has "localhost becomes a destination address acl" "$out" "acl allowed_dst dst -m ip"
+has "localhost becomes a destination address acl" "$out" "acl allowed_dst_p443 dst -m ip"
 has "localhost covers the IPv4 loopback range" "$out" "127.0.0.0/8"
 has "localhost covers the IPv6 loopback address" "$out" "::1"
 has "localhost is not resolved as an exact name" "$out" "!do-resolve"
@@ -144,9 +148,26 @@ echo "== names and addresses together each get their own allow =="
 out="$(emit "repo.example.org 443
 192.0.2.10 443")"
 has "the name has an SNI acl" "$out" "acl exact_sni_p443 req.ssl_sni -m str -i repo.example.org"
-has "the address has a destination acl" "$out" "acl allowed_dst dst -m ip 192.0.2.10"
+has "the address has a destination acl" "$out" "acl allowed_dst_p443 dst -m ip 192.0.2.10"
 has "the SNI allow routes to the destination" "$out" "use_backend to_dst if exact_port_p443 exact_sni_p443"
-has "the destination allow routes to the destination" "$out" "use_backend to_dst if allowed_dst"
+has "the destination allow routes to the destination" "$out" "use_backend to_dst if allowed_port_p443 allowed_dst_p443"
+
+echo
+echo "== an address and a star are held to their own port, so another rule's port is not opened to them =="
+out="$(emit "repo.example.org 80
+192.0.2.10 443
+198.51.100.7 8443")"
+has "the address has the port of its rule" "$out" "acl allowed_port_p443 dst_port 443"
+has "the address of one port is not listed on another" "$out" "acl allowed_dst_p8443 dst -m ip 198.51.100.7"
+has "the name's port admits no address" "$out" "!allowed_dst_p80"
+has "no address is accepted without its port" "$out" "!accept if allowed_dst"
+out="$(emit "* 443
+repo.example.org 80
+192.0.2.10 8443")"
+has "a star beside other rules is held to its port" "$out" "acl allowed_dst_p443 dst -m ip 0.0.0.0/0 ::/0"
+has "the name beside it keeps its own rule" "$out" "use_backend to_dst if exact_port_p80 exact_sni_p80"
+has "the address beside it keeps its own rule" "$out" "use_backend to_dst if allowed_port_p8443 allowed_dst_p8443"
+has "nothing is accepted outright" "$out" "!default_backend to_dst"
 
 echo
 echo "== a name is held to its own port, so a connection allowed on another port cannot carry that port to it =="
@@ -166,7 +187,7 @@ has "one name on two ports is in both groups" "$out" "acl exact_sni_p8443 req.ss
 out="$(emit "localhost *
 example.org 443")"
 has "a loopback wildcard beside a name leaves the name held to its port" "$out" "do-resolve(txn.hostip,phobosdns,ipv4) req.ssl_sni if exact_port_p443 exact_sni_p443"
-has "the loopback range is still an address allow" "$out" "use_backend to_dst if allowed_dst"
+has "the loopback range is still an address allow, on every port" "$out" "use_backend to_dst if allowed_dst_pany"
 out="$(emit "example.org *")"
 has "a name with no port is held to no port, as written" "$out" "acl exact_sni_pany req.ssl_sni -m str -i example.org"
 has "and has no port acl" "$out" "!exact_port_pany"
@@ -215,7 +236,11 @@ echo
 if command -v haproxy >/dev/null 2>&1; then
   for body in "" "repo.maven.apache.org 443" "repo.example.org 443
 192.0.2.10 443
-104.16.0.0/12 443" "* 443"; do
+104.16.0.0/12 443" "* 443" "* *" "* 443
+repo.example.org 80
+192.0.2.10 8443
+2001:db8::1 8443
+localhost *"; do
     printf '%s\n' "$body" > "$WORK/net.rules"
     build_haproxy_conf "$WORK/net.rules" "$WORK/haproxy.cfg" "127.0.0.1:3128" "127.0.0.11:53"
     if haproxy -c -f "$WORK/haproxy.cfg" >/dev/null 2>&1; then

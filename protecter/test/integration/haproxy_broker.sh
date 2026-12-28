@@ -675,6 +675,59 @@ sf_broker_pid=""
 speaker_pid=""
 ungranted_pid=""
 
+# An address and a star are held to the port their rule names, like a name. The guard lets a connection
+# to any address through on the port of a name rule, because only the broker can tell the name, so it
+# is the broker that must refuse an address, or any host at all, on a port only another rule names.
+# Under each set of rules the pairs a rule grants are reached and the crossed pair is not.
+"$WORK/upstream" "$SPEAKER_IP" "$SPEAKER_PORT" "$WORK/granted.marker" "220 granted ready" > "$WORK/granted.out" 2>&1 &
+speaker_pid=$!
+"$WORK/upstream" "$SPEAKER_IP" "$UPORT" "$WORK/crossed.marker" > "$WORK/crossed.out" 2>&1 &
+ungranted_pid=$!
+for _ in $(seq 1 "$LISTENER_WAIT_ATTEMPTS"); do grep -q UPSTREAM-LISTENING "$WORK/granted.out" 2>/dev/null && break; sleep "$LISTENER_WAIT_SECONDS"; done
+for _ in $(seq 1 "$LISTENER_WAIT_ATTEMPTS"); do grep -q UPSTREAM-LISTENING "$WORK/crossed.out" 2>/dev/null && break; sleep "$LISTENER_WAIT_SECONDS"; done
+for port_host in "$SPEAKER_IP" "*"; do
+  spec_cp="$WORK/spec-cp"
+  rm -rf "$spec_cp"
+  mkdir -p "$spec_cp"
+  printf '%s %s\nallowed.example %s\n' "$port_host" "$SPEAKER_PORT" "$UPORT" > "$spec_cp/net.rules"
+  cp_endpoint=""
+  sf_broker_pid=""
+  start_egress_broker "$spec_cp" "$spec_cp/net.rules" "$haproxy_bin" "127.0.0.1:${DNSPORT}" cp_endpoint sf_broker_pid
+  rm -f "$WORK/granted.marker" "$WORK/crossed.marker" "$WORK/real.marker" "$WORK/decoy.marker"
+  "$WORK/guard" --rules "$spec_cp/net.rules" --broker "$cp_endpoint" -- \
+    timeout 3 openssl s_client -connect "${SPEAKER_IP}:${UPORT}" -servername forbidden.example -quiet < /dev/null \
+    > "$WORK/cp.client.out" 2>&1 || true
+  "$WORK/guard" --rules "$spec_cp/net.rules" --broker "$cp_endpoint" -- \
+    timeout 7 "$WORK/client" "$SPEAKER_IP" "$UPORT" >> "$WORK/cp.client.out" 2>&1 || true
+  sleep 0.6
+  if [[ ! -f "$WORK/crossed.marker" ]]; then
+    ok "a rule for '${port_host}' on one port does not open the port of a name rule to it, with a ClientHello or without"
+  else
+    bad "a rule for '${port_host}' on one port does not open the port of a name rule to it" "the crossed pair was reached; client=$(cat "$WORK/cp.client.out")"
+  fi
+  "$WORK/guard" --rules "$spec_cp/net.rules" --broker "$cp_endpoint" -- \
+    "$WORK/reader" "$SPEAKER_IP" "$SPEAKER_PORT" "$BANNER_WAIT_MILLISECONDS" > "$WORK/cp.client.out" 2>&1 || true
+  if grep -q '^BANNER 220 granted ready' "$WORK/cp.client.out"; then
+    ok "beside it, '${port_host}' is reached at once on the port its own rule names"
+  else
+    bad "'${port_host}' is reached at once on the port its own rule names" "client=$(cat "$WORK/cp.client.out"); broker=$(cat "$spec_cp/${PHB_SPEC_SCRATCH}/broker.log" 2>/dev/null)"
+  fi
+  "$WORK/guard" --rules "$spec_cp/net.rules" --broker "$cp_endpoint" -- \
+    timeout 3 openssl s_client -connect "${DECOY_IP}:${UPORT}" -servername allowed.example -quiet < /dev/null \
+    > "$WORK/cp.client.out" 2>&1 || true
+  sleep 0.6
+  if [[ -f "$WORK/real.marker" && ! -f "$WORK/decoy.marker" ]]; then
+    ok "and beside '${port_host}' the allowed name still reaches only the address it resolves to"
+  else
+    bad "beside '${port_host}' the allowed name still reaches only the address it resolves to" "real=$([[ -f "$WORK/real.marker" ]] && echo yes || echo no) decoy=$([[ -f "$WORK/decoy.marker" ]] && echo yes || echo no)"
+  fi
+  stop_haproxy_child "$sf_broker_pid"
+done
+kill "$speaker_pid" "$ungranted_pid" 2> /dev/null || true
+sf_broker_pid=""
+speaker_pid=""
+ungranted_pid=""
+
 # The whole network layer, end to end: it writes the placeholder to /etc/hosts, starts the broker
 # with the resolver, and the command then resolves the name with no DNS, connects, and reaches the
 # address the broker resolves. Once the run has ended, the layer has stopped the broker and the
