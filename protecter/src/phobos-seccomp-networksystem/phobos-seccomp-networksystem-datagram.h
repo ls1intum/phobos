@@ -34,6 +34,12 @@ void service_datagram_connect(int notify_descriptor, struct seccomp_notif_resp *
                               __u64 id, uint64_t inode, const struct sockaddr_storage *address,
                               socklen_t length);
 
+/* Point one datagram connect at the name responder instead of the nameserver the command named, and
+ * answer with the result. The socket needs no source port the policy grants: the responder is the
+ * only peer it can then talk to, and the guard refuses the connect that would release it. */
+void service_lookup_connect(int notify_descriptor, struct seccomp_notif_resp *response,
+                            __u64 id, uint64_t inode);
+
 /* Make one trapped sendto, sendmsg or sendmmsg: copy everything it names out of the command,
  * judge the destination of each message, send from the copies on the supervisor's own descriptor
  * and answer with what the kernel answered. Nothing is ever continued. Refused with EACCES are a

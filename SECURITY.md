@@ -27,7 +27,13 @@ rest exists to take privileges away. None of the following is a vulnerability.
   maps), a rule that names an IP range to that network, and a rule that names a DNS hostname it cannot tie to an address there to its port
   alone. Such a hostname rule's host is enforced by the egress broker, an HAProxy the network
   layer starts automatically for such a rule and that checks the TLS host name the guard cannot
-  see; the network layer refuses an exact-name rule when no resolver is given, so an instructor
+  see. A tcp rule for a name of two labels or more covers every subdomain of it, each resolved by the broker
+  itself, so the rule trusts whoever runs the domain: a rule for a suffix that others register names
+  under admits them all, and the domain's nameservers see the labels the command asks for. The command
+  resolves a subdomain through a name responder on loopback, a mode of the guard outside the sandbox
+  that answers with a placeholder or that the name does not exist and never asks another server. The
+  guard connects a datagram socket to it where the command connects one to port 53 of a nameserver of
+  its own that no udp rule grants. The network layer refuses an exact-name rule when no resolver is given, so an instructor
   who needs a rotating, CDN-backed host either gives a resolver or names its address range rather
   than its name. Since seccomp stops the call before the kernel path where Landlock would check the
   port, the guard connects outside Landlock and so is the whole connect boundary where it runs;
@@ -331,7 +337,9 @@ the same class as the filesystem or egress layers, and enabling it changes the r
   - *The command cannot undo either.* The guard's filter refuses `setsockopt` of
     `SO_BINDTODEVICE` and `SO_BINDTOIFINDEX`, which would move a socket off `lo`, and of
     `IP_RECVERR` and `IPV6_RECVERR`, because a socket's error queue takes the quoted payload of an
-    ICMP error past its receive filter. Each refusal is reported.
+    ICMP error past its receive filter. Each refusal is reported. In a run with a name responder the
+    guard answers those two on a datagram socket as done without setting them, because the GNU C
+    library gives a lookup up when they fail; the error queue stays closed there too.
 
   What this leaves: a run with the network layer off has none of it; a datagram that spoofs the
   address of a peer a UDP rule names is received, since UDP has no handshake; ICMP errors and

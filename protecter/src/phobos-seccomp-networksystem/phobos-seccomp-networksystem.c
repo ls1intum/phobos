@@ -21,7 +21,8 @@
  *   phobos-seccomp-networksystem [--verbose] [--rules FILE] [--broker ADDRESS:PORT]
  *                                [--allow-ephemeral-listen] [--allow-ephemeral-udp-bind]
  *                                [--landlock-bin PATH] [--report-filesystem] [--group-lock-above]
- *                                [--broker-log-fd N] -- COMMAND [ARGUMENTS...]
+ *                                [--broker-log-fd N] [--name-responder ADDRESS:PORT]
+ *                                [--nameserver ADDRESS]... -- COMMAND [ARGUMENTS...]
  *
  * It is one process that becomes two. It forks: the child is the sandboxed
  * lineage and the parent is the supervisor beside it.
@@ -81,6 +82,7 @@
  *   phobos-seccomp-networksystem-seccomp-compat.h  the seccomp names older headers lack
  *   phobos-seccomp-networksystem-diagnostics.h     the setup exit status and the --verbose lines
  *   phobos-seccomp-networksystem-report.h          the lines it prints for the refusals it makes
+ *   phobos-seccomp-networksystem-name-responder.h  the lookups of subdomains, answered on loopback
  *   phobos-seccomp-networksystem-broker-log.h      the egress broker's refusals, read from a pipe
  *   ../phobos-seccomp-filesystem/                  the denial reporter it carries: the observation
  *                                                  traps, the refusal answers, the lines and counts
@@ -106,6 +108,7 @@
 #include "phobos-seccomp-networksystem-datagram.h"
 #include "phobos-seccomp-networksystem-diagnostics.h"
 #include "phobos-seccomp-networksystem-handoff.h"
+#include "phobos-seccomp-networksystem-name-responder.h"
 #include "phobos-seccomp-networksystem-options.h"
 #include "phobos-seccomp-networksystem-receive-filter.h"
 #include "phobos-seccomp-networksystem-resolve.h"
@@ -173,6 +176,23 @@ static bool adopt_broker_log_from(const struct guard_options *options) {
     return true;
 }
 
+/* Hands the name responder and the nameservers it stands in for to the module that redirects lookups.
+ * Answers whether the endpoint was usable. */
+static bool configure_lookups(const struct guard_options *options) {
+    if (options->name_responder == nullptr) {
+        return true;
+    }
+    if (!configure_name_responder(options->name_responder)) {
+        report_failure("the name responder '%s' is not an IPv4 ADDRESS:PORT this guard can use",
+                       options->name_responder);
+        return false;
+    }
+    for (size_t index = 0; index < options->nameserver_count; index++) {
+        add_redirected_nameserver(options->nameservers[index]);
+    }
+    return true;
+}
+
 /* Loads the rules, forks the sandboxed child and supervises it until it is gone, then ends
  * with its status. The supervisor passes SIGTERM, SIGHUP, SIGINT and SIGQUIT on to the command
  * and does not stop of them, so that a caller that cancels the run reaches the command and so
@@ -186,6 +206,9 @@ int main(int argument_count, char *arguments[]) {
     if (options.resolve) {
         return run_resolve_mode(options.resolver_endpoint, options.command, stdout);
     }
+    if (options.answer_names) {
+        return run_answer_mode(options.command, stdout);
+    }
     configure_ephemeral_listen(options.allow_ephemeral_listen);
     configure_ephemeral_udp_bind(options.allow_ephemeral_udp_bind);
     if (!load_rules(options.rules_path)) {
@@ -197,6 +220,9 @@ int main(int argument_count, char *arguments[]) {
     if (options.broker_endpoint != nullptr && !configure_broker(options.broker_endpoint)) {
         report_failure("the broker endpoint '%s' is not an ADDRESS:PORT this guard can use",
                        options.broker_endpoint);
+        return EXIT_CODE_SETUP_ERROR;
+    }
+    if (!configure_lookups(&options)) {
         return EXIT_CODE_SETUP_ERROR;
     }
     if (!adopt_broker_log_from(&options)) {

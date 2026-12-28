@@ -37,8 +37,12 @@ A udp [connect] rule that names a host cannot be held to it at send time, so the
 the name once before the command starts, through --resolver, holds the rule to the addresses it
 had then and shows the command the same addresses in /etc/hosts.
 
-When the command has ended, it stops the egress broker and the inbound filter it started, and
-the lines it added to /etc/hosts for an exact [connect] name are removed with the specification
+A name of two labels or more covers its subdomains as well, for tcp only. The command cannot ask a
+nameserver for one, so the layer starts a name responder on loopback, and the guard sends the
+lookups there. It answers with a placeholder and never asks anyone; the broker resolves the name.
+
+When the command has ended, it stops the egress broker, the name responder and the inbound filter
+it started, and the lines it added to /etc/hosts for an exact [connect] name are removed with the specification
 directory, so a run leaves neither behind.
 
 USAGE
@@ -141,14 +145,16 @@ usage() {
   exit "${PHB_EXIT_USAGE}"
 }
 
-# Ends the layer with the given status: stops the egress broker and the inbound filter this shell
-# started, if it started them, then removes the specification directory through
+# Ends the layer with the given status: stops the egress broker, the name responder and the inbound
+# filter this shell started, if it started them, then removes the specification directory through
 # finish_owned_spec_dir, which also removes the run's /etc/hosts lines. Meant for the EXIT trap, so
 # it runs after the command, after a refusal, and after a timeout's TERM the layer outlived. Assumes
-# BROKER_PID and INBOUND_PID are empty or name this shell's own HAProxy children, and SPEC_DIR is set.
+# BROKER_PID, RESPONDER_PID and INBOUND_PID are empty or name this shell's own children, and SPEC_DIR
+# is set.
 end_network_layer() {
   local status="$1"
   stop_haproxy_child "$BROKER_PID"
+  stop_haproxy_child "$RESPONDER_PID"
   stop_haproxy_child "$INBOUND_PID"
   finish_owned_spec_dir "$status" "$SPEC_DIR"
 }
@@ -207,8 +213,10 @@ SPEC_DIR="$1"; shift 2
 PHOBOS_SCRATCH="${SPEC_DIR}/${PHB_SPEC_SCRATCH}"
 mkdir -p "$PHOBOS_SCRATCH"
 
-# The HAProxy children this layer starts, stopped by end_network_layer however the layer ends.
+# The HAProxy children and the name responder this layer starts, stopped by end_network_layer however
+# the layer ends.
 BROKER_PID=""
+RESPONDER_PID=""
 INBOUND_PID=""
 trap 'end_network_layer "$?"' EXIT
 
@@ -275,7 +283,7 @@ if (( ${#udp_names[@]} > 0 )); then
     report "A udp [connect] rule names a host (${udp_names[*]}), which is resolved once before the command starts, but no resolver was given; pass --resolver <ip[:port]>. Refusing rather than run with a name rule that holds to nothing. (PHB-ERUNTIME)"
     exit "${PHB_ERUNTIME}"
   fi
-  _log "NOTICE: a udp [connect] rule names a host (${udp_names[*]}), so it is resolved once now through ${RESOLVER_OPT} and the rule is held to the addresses it has now. This assumes a NETWORKED container; in a --network none container the lookup cannot be made."
+  _log "NOTICE: a udp [connect] rule names a host (${udp_names[*]}), so it is resolved once now through ${RESOLVER_OPT} and the rule is held to the addresses it has now. Unlike a tcp rule it does not cover subdomains. This assumes a NETWORKED container; in a --network none container the lookup cannot be made."
   resolve_flags=()
   if (( PHB_DEBUG_ENABLED )); then resolve_flags+=( --verbose ); fi
   if ! udp_resolved="$("$GUARD_BIN" "${resolve_flags[@]}" --resolve --resolver "$RESOLVER_OPT" -- "${udp_names[@]}")"; then
@@ -323,6 +331,20 @@ if (( want_broker )); then
       report "Could not write /etc/hosts to map the exact [connect] names for the egress broker; refusing rather than run with names the command cannot resolve. (PHB-ERUNTIME)"
       exit "${PHB_ERUNTIME}"
     fi
+  fi
+  # A rule for a name covers its subdomains too, and the command has to resolve one before it can
+  # connect. The responder answers those lookups with the placeholder, and the guard redirects to it
+  # what the command asks its nameservers. It starts before the broker's log pipe is opened, so it does
+  # not inherit it.
+  mapfile -t subdomain_names < <(subdomain_connect_names "$RULES")
+  if (( ${#subdomain_names[@]} > 0 )); then
+    responder_endpoint=""
+    if ! start_name_responder "$SPEC_DIR" "$GUARD_BIN" responder_endpoint RESPONDER_PID "${subdomain_names[@]}"; then
+      report "The name responder could not be started, so the command could not resolve a subdomain the [connect] allow-list covers; refusing to run. (PHB-ERUNTIME)"
+      exit "${PHB_ERUNTIME}"
+    fi
+    guard_command+=( --name-responder "$responder_endpoint" )
+    while read -r nameserver; do guard_command+=( --nameserver "$nameserver" ); done < <(command_nameservers /etc/resolv.conf)
   fi
   # Said immediately before the broker starts, matching the [accept] path, so a run refused
   # earlier (missing guard, an exact name without a resolver) does not log a broker that never

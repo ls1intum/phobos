@@ -89,19 +89,37 @@ existed keeps its meaning.
 | an address literal | `allow 192.0.2.10:443` | to that exact address, by the connect guard |
 | a loopback name or address | `allow localhost`, `allow [::1]` | to loopback, by the connect guard |
 | a range in Classless Inter-Domain Routing (CIDR) notation | `allow 198.51.100.0/24:443` | to that network, by the connect guard |
-| an exact host name | `allow repo.example.org:443` | to the address that name resolves to, by the egress broker |
+| a host name | `allow repo.example.org:443` | to the address that name, or the subdomain the command names, resolves to, by the egress broker |
 | `*` | `allow *:443` | every host on that port |
 
 Phobos refuses a host name with a star in it, such as `allow *.example.org:443`, with
-`PHB-EPOLICY`, for either transport. The broker pins an exact name by resolving it itself. A
-wildcard name cannot resolve to an address, so the broker could only compare the name the
-sandboxed command presents and learn nothing about where the connection goes. Name each host
-exactly. The bare `*` is the one star that stays.
+`PHB-EPOLICY`, for either transport. Write `allow example.org:443`, which covers the subdomains
+without a star. The bare `*` is the one star that stays.
 
 An address in the sixth version of the Internet Protocol carries colons of its own, so a port
 is written in brackets: `allow [2001:db8::1]:443`, or `allow [2001:db8::1]:*` for every port. Phobos
 refuses a bare `allow 2001:db8::1`, because its last group could be a port with the brackets
 forgotten. The bare `::1` is accepted.
+
+## Subdomains of a name
+
+A `tcp` rule for a name covers every subdomain of it, at any depth. `allow example.org:443` admits
+`example.org`, `api.example.org` and `a.b.example.org`. It does not admit `notexample.org` or
+`example.org.evil.test`. The broker resolves the name the command presents and connects only to
+that address, for a subdomain as for the name itself.
+
+- **The rule trusts whoever runs the domain.** Name the narrowest host the program needs. A rule
+  for a suffix that strangers register names under, such as `github.io` or `co.uk`, admits all of
+  them.
+- **A lookup of a subdomain leaves the container.** The broker resolves the subdomain through
+  `--resolver`, so the nameservers of the domain see whatever labels the command put into it.
+- **A single label covers itself alone.** `allow echo:443` opens no subdomain, and neither does a
+  name written with its final dot.
+- **A `udp` rule covers no subdomain.** It is held to the addresses the exact name had at the start.
+- **The command must ask a nameserver over a connected UDP socket.** The GNU C library and Java do.
+  Phobos answers the lookup itself with a loopback placeholder, and gives a name no rule covers the
+  answer that it does not exist. The guard refuses a resolver that sends without connecting first, as
+  musl does, and a lookup over TCP. The exact name works there, through `/etc/hosts`.
 
 ## Every port of a host
 
@@ -160,7 +178,7 @@ Two limits come with it:
 
 ## Notes
 
-**An exact name needs a resolver.** The broker binds the name to its own address by resolving
+**A name needs a resolver.** The broker binds the name to its own address by resolving
 it, and a `udp` name is resolved once at the start, and the network layer refuses the run with
 `PHB-ERUNTIME` where `--resolver` was not given.
 
@@ -169,8 +187,8 @@ a run with `--network none` cannot serve such a rule. The network layer says so 
 error before it starts the broker.
 
 **Phobos refuses a wildcard name.** `allow *.example.org:443` ends the run with `PHB-EPOLICY`
-when Phobos reads the policy, and so does a hand-written `net.rules` that holds one. Write one
-rule per host, or an address range for a service whose addresses rotate.
+when Phobos reads the policy, and so does a hand-written `net.rules` that holds one. Write the
+name without the star.
 
 **A concrete stream port beside the shipped base policies has no kernel rule.** Both of them
 name three loopback rules with no port. Phobos accepts `allow 192.0.2.10:443` on top of one of

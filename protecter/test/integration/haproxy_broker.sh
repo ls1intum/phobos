@@ -529,6 +529,23 @@ else
   bad "a connection whose ClientHello names a forbidden host reaches neither address" "the upstream was reached; client=$(cat "$WORK/client.out")"
 fi
 
+# A name covers its subdomains, each resolved by the broker like the name itself, and no name that
+# merely looks like one. The stub resolver answers every name, so only the broker's rule tells them apart.
+drive "api.v2.Allowed.Example" "$DECOY_IP"
+if [[ -f "$WORK/real.marker" && ! -f "$WORK/decoy.marker" ]]; then
+  ok "a subdomain of an allowed name reaches the address it resolves to, not the one it was aimed at"
+else
+  bad "a subdomain of an allowed name reaches the address it resolves to" "client=$(cat "$WORK/client.out") broker=$(cat "$spec/${PHB_SPEC_SCRATCH}/broker.log" 2>/dev/null)"
+fi
+for lookalike in notallowed.example allowed.example.evil.test example; do
+  drive "$lookalike" "$REAL_IP"
+  if [[ ! -f "$WORK/real.marker" && ! -f "$WORK/decoy.marker" ]]; then
+    ok "${lookalike} is no subdomain of allowed.example and reaches neither address"
+  else
+    bad "${lookalike} is no subdomain of allowed.example and reaches neither address" "the upstream was reached; client=$(cat "$WORK/client.out")"
+  fi
+done
+
 # A plain connection carries no ClientHello, so the broker has no host name to check against an
 # exact-name rule and refuses it rather than forward a connection it cannot bind to a name.
 rm -f "$WORK/real.marker" "$WORK/decoy.marker"
@@ -1108,6 +1125,8 @@ fi
 # after a command that took three seconds to stop would show in the time, and one that outlived the
 # escalation in the status, 137 rather than 124 (the layer itself turns 124 into PHB_ETIMEOUT, which
 # timeout_escalation.sh pins). The connection the relay holds is never logged, so a wait would last.
+# timeout signals the command's group and the guard forwards the signal, so the command can get TERM
+# twice. Its trap ignores the second, or it would run again and take six seconds rather than three.
 if ! start_late_broker; then
   bad "a broker for the timeout case starts" "endpoint=${late_endpoint} pid=${late_broker_pid}"
 else
@@ -1116,7 +1135,7 @@ else
   term_status=0
   timeout "--kill-after=${PHB_KILL_AFTER_SECONDS}s" 1 "$WORK/guard" --rules "$spec_late/net.rules" \
     --broker "127.0.0.1:${RELAY_PORT}" --broker-log-fd "$late_log" -- \
-    bash -c 'trap "sleep 3; exit 0" TERM; "$1" "$2" "$3"; "$1" "$2" "$4"; sleep 30 & wait' _ "$WORK/client" "$REAL_IP" "$UNGRANTED_PORT" "$UPORT" \
+    bash -c 'trap "trap \"\" TERM; sleep 3; exit 0" TERM; "$1" "$2" "$3"; "$1" "$2" "$4"; sleep 30 & wait' _ "$WORK/client" "$REAL_IP" "$UNGRANTED_PORT" "$UPORT" \
     > "$WORK/term.out" 2>&1 || term_status=$?
   term_ms="$(milliseconds_since "$started")"
   if (( term_status == PHB_TIMEOUT_EXPIRED_EXIT && term_ms >= 3500 && term_ms < 5500 )) && grep -q '^Phobos Security Summary' "$WORK/term.out"; then

@@ -74,8 +74,9 @@ static constexpr int BOOTSTRAP_DESCRIPTOR_FLOOR = 1023;
  *
  * Three kinds of trap, each with exactly one answer. The enforcement traps (socket, connect,
  * listen and the sends) are decided by the guard. The refusal traps (a foreign ABI, io_uring,
- * setsid, setpgid and the four socket options) are answered with EACCES and never with anything
- * else. The observation traps
+ * setsid, setpgid and the four socket options) are answered with EACCES and never carried out. One
+ * answer differs: in a run with a name responder, a datagram socket's IP_RECVERR or IPV6_RECVERR is
+ * answered as done, and is not carried out either. The observation traps
  * (the path calls, bind and the arming call, from the denial reporter, and only in a report mode)
  * are answered with CONTINUE and never with anything else, so they decide nothing. The three sets
  * are disjoint, and the unit suite holds them so.
