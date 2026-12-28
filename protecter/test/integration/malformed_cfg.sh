@@ -241,8 +241,15 @@ for line in 'allow localhost' 'allow 127.0.0.1' 'allow 127.9.9.9' 'allow 127.0.0
   accepted "a rule that names a single loopback address and no port: ${line}" "$(cfg_text '[connect]\n%s\n' "$line")"
 done
 for line in 'allow 127.0.0.1/1' 'allow 127.0.0.0/8' 'allow 127.0.0.1/31' 'allow 127.evil.example' 'allow 127.evil.example udp' 'allow 128.0.0.1' 'allow [::ffff:128.0.0.1]' 'allow [::1/64]' 'allow example.org' 'allow *'; do
-  refused "a rule that names ${line#allow } and no port, which is not a single loopback address" "$(cfg_text '[connect]\n%s\n' "$line")" "and no port, and only loopback may name no port" "line 2"
+  accepted "a rule for every port of a host beyond loopback: ${line}" "$(cfg_text '[connect]\n%s\n' "$line")"
 done
+refused "[connect] with a port and no host" "$(cfg_text '[connect]\nallow :80\n')" "names no host" "line 2"
+refused "[connect] with an IPv6 address whose brackets are missing" "$(cfg_text '[connect]\nallow 2001:db8::1:443\n')" "without brackets" "line 2"
+for line in 'allow [2001:db8::1]:443:*' 'allow [2001:db8::1]:443:* udp' 'allow [::1]:443:*' 'allow 192.0.2.10:443:*' 'allow example.org:443:*'; do
+  refused "[connect] with two ports, never read as every port: ${line}" "$(cfg_text '[connect]\n%s\n' "$line")" "line 2"
+done
+accepted "[connect] with every port of a bracketed IPv6 address" "$(cfg_text '[connect]\nallow [2001:db8::1]:*\n')"
+refused "[connect] with port 0, which is not another spelling of every port" "$(cfg_text '[connect]\nallow example.org:0\n')" "names no usable port" "line 2"
 accepted "a range that starts like loopback with a concrete port" "$(cfg_text '[connect]\nallow 127.0.0.1/1:8080\nallow 127.evil.example:443\n')"
 
 echo

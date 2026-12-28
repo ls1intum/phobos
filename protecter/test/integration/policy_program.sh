@@ -147,7 +147,6 @@ refuse_case() {
 }
 refuse_case "a [connect] port of 0 is refused"            '[connect]\nallow example.test:0\n'
 refuse_case "a [connect] port above 65535 is refused"     '[connect]\nallow example.test:99999\n'
-refuse_case "an external host with no port is refused"    '[connect]\nallow example.test\n'
 refuse_case "a [bind] port above 65535 is refused"        '[bind]\nallow 99999\n'
 refuse_case "a [bind] port with a leading zero is refused"  '[bind]\nallow 00\n'
 refuse_case "a [bind] port below zero is refused"           '[bind]\nallow -1\n'
@@ -162,7 +161,7 @@ refuse_case "a [bind] rule naming an address is refused"  '[bind]\nallow 127.0.0
 refuse_case "a [bind] rule naming a bracketed IPv6 address is refused" '[bind]\nallow [::1]:8080\n'
 
 # A wildcard host name is refused for either transport, and the reason has to be the wildcard: a
-# bare PHB-EPOLICY could come from another rule, such as an external host that names no port.
+# bare PHB-EPOLICY could come from another rule, such as a port that is not one.
 refuse_wildcard_case() {
   local name="$1"
   local body="$2"

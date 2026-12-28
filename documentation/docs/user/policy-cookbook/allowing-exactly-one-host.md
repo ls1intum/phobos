@@ -66,11 +66,11 @@ itself and connects only to that address. Without `--resolver` the run is refuse
 allow repo.example.org
 ```
 
-An external host with no port cannot be enforced, because Landlock enforces ports rather than
-hosts. The run is refused with `PHB-EPOLICY` rather than started with a rule nothing holds.
-Only a host that is exactly one loopback address can omit its port.
+A rule with no port opens every port of the host, not the one you mean. It switches
+the kernel's port rules off for that transport, because Landlock enforces ports rather than hosts.
+The run starts, and the network layer names the host in its log.
 
-The second tempting version passes and grants far more than it reads as:
+The second tempting version grants far more than it reads as:
 
 ```ini title="also-wrong.cfg"
 [connect]
@@ -99,7 +99,7 @@ connect guard alone holds the port, by host and port. The network layer says so 
 error and names the port:
 
 ```text
-network: the tcp ports 443 named beside it get no Landlock rule either, since Landlock cannot keep loopback open on every port and close the rest, so the connect guard alone enforces them, by host and port
+network: the tcp ports 443 named beside it get no Landlock rule either, since Landlock cannot keep one host open on every port and close the rest, so the connect guard alone enforces them, by host and port
 ```
 
 The two transports are separate, and a [`[bind]`](/user/policy-reference/bind) rule is not

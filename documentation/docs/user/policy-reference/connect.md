@@ -99,22 +99,25 @@ sandboxed command presents and learn nothing about where the connection goes. Na
 exactly. The bare `*` is the one star that stays.
 
 An address in the sixth version of the Internet Protocol carries colons of its own, so a port
-is written in brackets: `allow [2001:db8::1]:443`. A bare `allow 2001:db8::1` is the host with
-no port.
+is written in brackets: `allow [2001:db8::1]:443`, or `allow [2001:db8::1]:*` for every port. Phobos
+refuses a bare `allow 2001:db8::1`, because its last group could be a port with the brackets
+forgotten. The bare `::1` is accepted.
 
-## Which ports may be left out
+## Every port of a host
 
-Only a host that is exactly one loopback address can omit its port: `localhost`, one address in
-`127.0.0.0/8`, `::1` in any spelling, or its IPv4-mapped form `::ffff:127.x.y.z`, each optionally
-with `/32` or `/128`. Phobos refuses a range such as `127.0.0.1/1`, a name such as
-`127.evil.example` and any other host with no port, and names the file and the line. Without a
-port, nothing but the connect guard holds the host, and the guard holds a range to every address
-in it, so a range opens far more than loopback. Landlock enforces ports rather than hosts, so it
-cannot express an external host with no port. Phobos refuses that run with `PHB-EPOLICY` rather
-than start it with a rule that nothing enforces. Phobos accepts a concrete port beside a loopback
-wildcard in the same section. Landlock cannot keep loopback open on every
-port and close the rest, so the layer stays off for that transport. The connect guard alone
-enforces the port, by host and port, and the network layer logs the ports concerned.
+A rule with no port, or with `*` for the port, covers every port of its host: `allow localhost`,
+`allow 192.0.2.10:*`, `allow 198.51.100.0/24`, `allow repo.example.org`. `allow *` covers every
+host on every port, so nothing limits where that transport goes. The network layer logs a `NOTICE`
+for it, and one line for each other host beyond loopback that a rule opens on every port.
+
+Such a rule has one enforcer fewer. Landlock enforces ports rather than hosts, so it cannot keep one
+host open on every port and close the rest. The layer therefore stays off for that transport, and a
+rule with a concrete port in the same section gets no kernel rule either. The connect guard holds
+both, by address and port, and the egress broker holds a host name. The network layer logs the
+ports concerned. Name a port wherever you know it.
+
+A name with no port sends every stream connection of the run to the broker. The broker refuses one
+that no address rule allows and that presents no name, after a five-second inspection delay.
 
 A port is a whole number from 1 to 65535. `host:0` names no port that exists and is a policy
 mistake, never a licence to switch the port layer off.
@@ -140,7 +143,7 @@ A `udp` rule is handed to Landlock as `--connect-udp`, which is the `CONNECT_SEN
 and covers both connecting a datagram socket and sending a datagram. The connect guard enforces
 it for the datagram transport apart from the stream one, so a `udp` rule never admits a stream
 connection to the same host and port, nor the reverse. Landlock cannot express a `udp` rule that
-names a port beside a `udp` loopback rule with no port, so that rule gets no `--connect-udp`.
+names a port beside a `udp` rule with no port, so that rule gets no `--connect-udp`.
 The guard alone holds it, and it needs no Landlock version 10.
 
 Two limits come with it:

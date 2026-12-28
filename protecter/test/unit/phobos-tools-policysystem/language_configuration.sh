@@ -200,11 +200,11 @@ check "loopback rules with no port, by name and by address, load" $'localhost * 
 result="$( (load_language_configuration GOOD_CONFIGURATION "$HOME_DIR" && wc -c < "$LANGUAGE_CONFIGURATION_CONNECT_FILE") 2>&1)"
 check "a configuration without [connect] holds no rows" "0" "$(tr -d ' ' <<< "$result")"
 for case in 'allow *.example.org udp|wildcard host name' 'allow localhost:0 udp|no usable port' 'allow localhost udx|not a transport' \
-  'allow 127.0.0.1/1 udp|only loopback may name no port' 'allow 127.0.0.0/8 udp|only loopback may name no port' \
-  'allow 127.evil.example udp|only loopback may name no port' 'allow [::ffff:128.0.0.1] udp|only loopback may name no port' \
+  'allow 127.0.0.1/1 udp|not a loopback rule that names no port' 'allow 127.0.0.0/8 udp|not a loopback rule that names no port' \
+  'allow 127.evil.example udp|not a loopback rule that names no port' 'allow [::ffff:128.0.0.1] udp|not a loopback rule that names no port' \
   'allow 127.0.0.1:53 udp|not a loopback rule that names no port' 'allow 10.0.0.1:53 udp|not a loopback rule that names no port' \
   'allow example.org:443|not a loopback rule that names no port' 'allow *:53 udp|not a loopback rule that names no port' \
-  'allow 10.0.0.1 udp|only loopback may name no port' "deny localhost|is not an 'allow <host>[:<port>] [udp|tcp]' line"; do
+  'allow 10.0.0.1 udp|not a loopback rule that names no port' "deny localhost|is not an 'allow <host>[:<port>] [udp|tcp]' line"; do
   result="$(connect_result "${case%|*}")"
   if [[ "${result%%|*}" == "${PHB_EPOLICY}" && "${result#*|}" == *"${case##*|}"* && "${result#*|}" == *"CONNECT_CONFIGURATION.cfg', line 4."* ]]; then
     ok "refused in [connect], with file and line: ${case%|*}"

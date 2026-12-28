@@ -32,8 +32,8 @@ rest exists to take privileges away. None of the following is a vulnerability.
   than its name. Since seccomp stops the call before the kernel path where Landlock would check the
   port, the guard connects outside Landlock and so is the whole connect boundary where it runs;
   Landlock's `--connect-tcp` ports remain a second, kernel-enforced expression of the same
-  ports. That second expression is absent for a transport whose rules include a loopback rule that
-  names no port, which the shipped policies carry: Landlock cannot keep loopback open on every
+  ports. That second expression is absent for a transport whose rules include one that
+  names no port, as the loopback rules of the shipped policies do: Landlock cannot keep one host open on every
   port and close the rest, so a rule that names a port beside it is enforced by the guard alone,
   and the network layer logs the ports that applies to. For udp this also means that such a rule does not need Landlock
   version 10. A `connect` of a family the guard does not carry (a UNIX-domain socket) is refused
@@ -44,7 +44,7 @@ rest exists to take privileges away. None of the following is a vulnerability.
   port runs best effort: the enforcer leaves the kernel's UDP rules out and says so on every run,
   the guard alone holds where a datagram goes, and UDP bind stays open as it does for every run on
   such a kernel. `--minimum-landlock-version 10` in the tail flags refuses such a kernel instead.
-  A `[connect]` rule beside a udp loopback wildcard, which Landlock cannot express with any
+  A `[connect]` rule beside a udp rule that names no port, which Landlock cannot express with any
   version, is left to the guard alone on every kernel. A udp rule may name an exact host: a datagram carries no TLS host name for the
   egress broker to read, so the network layer resolves the name once, before the command starts,
   through the resolver the operator gave, hands the guard a rule for each address (at most sixteen) and

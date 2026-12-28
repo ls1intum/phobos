@@ -147,7 +147,8 @@ read_limits_conf() {
 # variables. IPv4 and a host name take an optional single-colon ":port". An IPv6 address has
 # colons of its own, so it must be bracketed to carry a port, [addr]:port, and a bare IPv6
 # address with two or more colons and no brackets is the whole host with no port. A "*" port,
-# or none, means every port. A bracket that never closes is a policy error rather than a
+# or none, means every port. Everything after the closing bracket's colon is the port, so a second
+# colon there makes it one no rule accepts. A bracket that never closes is a policy error rather than a
 # guess, so that a mistyped rule is refused instead of read as something else.
 parse_network_target() {
   local target="$1"
@@ -156,7 +157,7 @@ parse_network_target() {
   if [[ "$target" == \[*\]:* ]]; then
     host_ref="${target%]:*}"
     host_ref="${host_ref#[}"
-    port_ref="${target##*:}"
+    port_ref="${target##*]:}"
   elif [[ "$target" == \[*\] ]]; then
     host_ref="${target#[}"
     host_ref="${host_ref%]}"
@@ -366,6 +367,26 @@ refuse_malformed_address() {
   fi
 }
 
+# Refuses a [connect] target that leaves open which host or port it means: one with no host before its
+# port, and an IPv6 address beyond loopback written without brackets and without a port. The last
+# group of such an address may be a port whose brackets were forgotten, and read as written the rule
+# would open every port of another address. Takes the target, the host and the port
+# parse_network_target read from it, and the line for the message. Assumes is_loopback_host is
+# defined, which phobos-common.sh arranges, and that it is called plainly, so that a refusal ends the
+# run.
+refuse_ambiguous_target() {
+  local target="$1"
+  local host="$2"
+  local port="$3"
+  local line="$4"
+  if [[ -z "$host" ]]; then
+    refuse_cfg "${line@Q} in [connect] names no host. Write * as the host for every host"
+  fi
+  [[ "$port" == "*" && "$target" == *:*:* && "$target" != \[* && "$target" != */* ]] || return 0
+  is_loopback_host "$host" && return 0
+  refuse_cfg "${line@Q} in [connect] names an IPv6 address without brackets, so its last group could be a port. Write [address]:port, or [address]:* for every port"
+}
+
 # Appends one [connect] line, "allow <host>[:<port>] [udp|tcp]", to the rules file as "host port"
 # for TCP, or "host port udp" for UDP. The transport marker is optional and defaults to tcp, so
 # every existing rule keeps its two-field form and its meaning. A host with a star in it, other
@@ -373,10 +394,8 @@ refuse_malformed_address() {
 # exact host name as well as an address, a CIDR, a loopback name or "*": a datagram carries no TLS
 # host name for the egress broker to check, so the network layer resolves the name once, before the
 # command starts, and holds the rule to the addresses it had then. A line of any other shape, or an
-# unknown marker, is refused, and so is a rule that names no port for anything but one loopback
-# address (is_loopback_host), because nothing but the connect guard holds such a rule. Assumes
-# is_loopback_host is defined, which phobos-common.sh arranges, and that it is called plainly, so
-# that the refusal ends the run.
+# unknown marker, is refused. A rule that names no port, or "*" for it, means every port of the host.
+# Assumes it is called plainly, so that the refusal ends the run.
 append_connect_rule() {
   local line="$1"
   local rules="$2"
@@ -400,10 +419,8 @@ append_connect_rule() {
   parse_network_target "$target" host port
   refuse_wildcard_host_name "$host"
   refuse_malformed_address "$host" "$port" "$line"
+  refuse_ambiguous_target "$target" "$host" "$port" "$line"
   [[ "$port" == "*" ]] || refuse_unusable_port "$host" "$port"
-  if [[ "$port" == "*" ]] && ! is_loopback_host "$host"; then
-    refuse_cfg "${line@Q} in [connect] names ${host@Q} and no port, and only loopback may name no port: localhost, one address in 127.0.0.0/8, or ::1 or its IPv4-mapped form. A range such as 127.0.0.1/1 reaches far beyond loopback, and a host name is enforced by its port. Name a concrete port"
-  fi
   if [[ "$proto" == "udp" ]]; then
     printf '%s %s %s\n' "$host" "$port" "udp" >>"$rules"
   else

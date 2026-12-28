@@ -191,6 +191,14 @@ has "the loopback range is still an address allow, on every port" "$out" "use_ba
 out="$(emit "example.org *")"
 has "a name with no port is held to no port, as written" "$out" "acl exact_sni_pany req.ssl_sni -m str -i example.org"
 has "and has no port acl" "$out" "!exact_port_pany"
+out="$(emit "localhost *
+192.0.2.10 443
+example.org *")"
+has "beside it, loopback is accepted before any name is read" "$(sed '/exact_sni/,$d' <<<"$out")" "tcp-request content accept if allowed_dst_pany !{ dst -m ip 127.0.0.2 }"
+has "and so is an address on its own port" "$(sed '/exact_sni/,$d' <<<"$out")" "tcp-request content accept if allowed_port_p443 allowed_dst_p443 !{ dst -m ip 127.0.0.2 }"
+out="$(emit "localhost *
+example.org 443")"
+has "beside a name with a port, no address is accepted before the name is read" "$out" "!!{ dst"
 
 echo
 echo "== build_haproxy_conf wraps the rules in a loopback proxy preamble and backends =="
@@ -240,6 +248,8 @@ if command -v haproxy >/dev/null 2>&1; then
 repo.example.org 80
 192.0.2.10 8443
 2001:db8::1 8443
+localhost *" "repo.example.org *
+198.51.100.0/24 *
 localhost *"; do
     printf '%s\n' "$body" > "$WORK/net.rules"
     build_haproxy_conf "$WORK/net.rules" "$WORK/haproxy.cfg" "127.0.0.1:3128" "127.0.0.11:53"

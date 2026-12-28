@@ -72,6 +72,11 @@ On a port a name rule names, the broker cannot tell a TLS client that has not wr
 server that speaks first. A connection there still waits out the delay before an address rule
 accepts it.
 
+A name rule with no port has no port term to stop at, so on its own it makes every connection wait,
+loopback ones included. Beside such a rule the generator therefore accepts a connection that an
+address rule allows before it reads any name. The placeholder address is the exception, since a connection to it
+stands for a name.
+
 ## Role two: the inbound filter
 
 An `[accept]` rule produces a second instance with one frontend per public port:
