@@ -123,6 +123,13 @@ expect_verdict "two port rules add up: the first" passed connect "allow 127.0.0.
 expect_verdict "and the second" passed connect "allow 127.0.0.1:${PORT}" "allow 127.0.0.1:65535" -- "$P" tcp 127.0.0.1 65535
 expect_verdict "and a third port is refused" refused connect "allow 127.0.0.1:${PORT}" "allow 127.0.0.1:65535" -- "$P" tcp 127.0.0.1 39802
 expect_verdict "a port rule for another address does not open this one" refused connect "allow 127.0.0.2:${PORT}" -- "$P" tcp 127.0.0.1 "$PORT"
+expect_verdict "every port of a range beyond loopback: one port of it" passed connect "allow 10.0.0.0/8" -- "$P" tcp 10.1.2.3 80
+expect_verdict "and the highest port of it" passed connect "allow 10.0.0.0/8" -- "$P" tcp 10.1.2.3 65535
+expect_verdict "but no address outside the range" refused connect "allow 10.0.0.0/8" -- "$P" tcp 11.0.0.1 80
+expect_verdict "every port of one address: a port of it" passed connect "allow 192.0.2.1:*" -- "$P" tcp 192.0.2.1 65535
+expect_verdict "but not its neighbour" refused connect "allow 192.0.2.1:*" -- "$P" tcp 192.0.2.2 65535
+expect_verdict "every port of every host" passed connect "allow *" -- "$P" tcp 192.0.2.1 65535
+expect_verdict "a udp rule for every port of every host opens no tcp connection" refused connect "allow * udp" -- "$P" tcp 192.0.2.1 65535
 
 echo
 echo "== a loopback wildcard beside a rule that names a port =="

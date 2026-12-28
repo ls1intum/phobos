@@ -38,13 +38,10 @@ refuse_unusable_bind_port() {
 # True when the host names the loopback interface and nothing else: localhost, one IPv4 address in
 # 127.0.0.0/8 written as four numbers, or ::1 in any spelling, the IPv4-mapped form of a loopback
 # address included, each optionally with the prefix of one address (/32, or /128), never a wider
-# range and never a host name. Under the no-network container an exercise runs in, loopback is the
-# only network there is, so a loopback rule that names no port is tolerated even though Landlock,
-# which enforces ports and not hosts, cannot express it: the container, not Landlock, is its
-# boundary. A host that merely starts like one, 127.0.0.1/1, which the connect guard reads as half
-# the IPv4 space, or 127.evil.example, which a resolver makes any address, would stretch that
-# tolerance to a rule that reaches far beyond loopback, so it is not loopback here and a rule for
-# it with no port is refused instead, as is any other host with no port. Takes the host as
+# range and never a host name. A programming language configuration may add rules for loopback
+# alone, and a rule for every port of any other host is named in the log. A host that merely starts
+# like loopback is not loopback here: 127.0.0.1/1, which the connect guard reads as half the IPv4
+# space, or 127.evil.example, which a resolver makes any address. Takes the host as
 # parse_network_target left it. Assumes is_ipv4_literal, is_ipv6_literal and expand_ipv6_groups are
 # defined, which phobos-common.sh arranges.
 is_loopback_host() {
@@ -81,10 +78,7 @@ is_loopback_host() {
 # Reads a "host port [proto]" allow-list for one transport, writing the concrete ports it names on
 # that transport into the third file and the first such rule that names none into the fourth. The
 # optional third column is the transport, "udp" or absent/"tcp", so this reads only the rows whose
-# transport matches want_proto and ignores the rest. An external host with no port is refused,
-# because it cannot be enforced: Landlock knows ports, not hosts, so leaving the layer off for it
-# would confine external egress to the connect guard's port check alone, which for a portless rule
-# is nothing. Loopback with no port is the one tolerated case.
+# transport matches want_proto and ignores the rest.
 #
 # Both results go to files rather than to stdout, so that the function is called
 # plainly and never in a command substitution, whose subshell a refusal's exit would
@@ -104,10 +98,6 @@ collect_network_ports() {
     [[ -z "$proto" ]] && proto="tcp"
     [[ "$proto" != "$want_proto" ]] && continue
     if [[ "$port" == "*" || -z "$port" ]]; then
-      if ! is_loopback_host "$host"; then
-        report "Policy unenforceable: '${host}' names a host with no port. Landlock enforces ports, not hosts, so an external host with no port cannot be enforced. Name a concrete port, and rely on a no-network container as the outer boundary. (PHB-EPOLICY)"
-        exit "${PHB_EPOLICY}"
-      fi
       [[ -s "$wildcard_file" ]] || printf '%s:%s\n' "$host" "${port:-*}" > "$wildcard_file"
       continue
     fi
@@ -150,7 +140,7 @@ refuse_wildcard_connect_names() {
 }
 
 # Refuses every [connect] and [bind] rule that cannot be enforced as written: a wildcard host
-# name, a port that is not one the protocol has, and an external host with no port.
+# name, and a port that is not one the protocol has.
 # phobos-policysystem.sh asks this once, where the specification is
 # written, so that a rule is judged whether or not the layer that would otherwise have judged it is in the
 # chain: with --no-networksystem-restriction the network layer is absent, so nobody builds the
@@ -239,9 +229,31 @@ refuse_unenforceable_accept_rules() {
   return 0
 }
 
+# Says which hosts beyond loopback a rule opens on every port of one transport, one line each, so
+# that so wide a grant is visible in the run's log whatever loopback rule stands before it. The bare
+# star is a notice of its own, because nothing then limits where that transport goes. Takes the
+# rules file and the transport.
+log_hosts_open_on_every_port() {
+  local rules="$1"
+  local want_proto="$2"
+  local host
+  local port
+  local proto
+  while read -r host port proto; do
+    [[ -z "$host" || "${proto:-tcp}" != "$want_proto" ]] && continue
+    [[ "${port:-*}" == "*" ]] || continue
+    is_loopback_host "$host" && continue
+    if [[ "$host" == "*" ]]; then
+      _log "NOTICE: a [connect] rule allows every host on every ${want_proto} port, so nothing limits where this run connects over ${want_proto}."
+    else
+      _log "network: a [connect] rule allows '${host}' on every ${want_proto} port, which no Landlock rule can hold to that host"
+    fi
+  done < <(sort -u "$rules")
+}
+
 # Emits the connect-port arguments for one transport into the named array. Collects the concrete
 # ports the allow-list names on that transport, and either leaves the layer off for a section that
-# holds a loopback wildcard (saying so with the given message, and that the concrete ports beside it
+# holds a rule with no port (saying so with the given message, and that the concrete ports beside it
 # are then the connect guard's alone) or emits one flag per port. Takes the array name, the rules file, the transport,
 # the flag (--connect-tcp or --connect-udp) and the "layer stays off" message.
 emit_connect_port_args() {
@@ -259,8 +271,9 @@ emit_connect_port_args() {
   if [[ -s "$wildcard_file" ]]; then
     _log "network: '$(cat "$wildcard_file")' names no port; ${layer_off_message}"
     if [[ -s "$ports_file" ]]; then
-      _log "network: the ${proto} ports $(sort -n -u "$ports_file" | tr '\n' ' ')named beside it get no Landlock rule either, since Landlock cannot keep loopback open on every port and close the rest, so the connect guard alone enforces them, by host and port"
+      _log "network: the ${proto} ports $(sort -n -u "$ports_file" | tr '\n' ' ')named beside it get no Landlock rule either, since Landlock cannot keep one host open on every port and close the rest, so the connect guard alone enforces them, by host and port"
     fi
+    log_hosts_open_on_every_port "$rules" "$proto"
     rm -f "$ports_file" "$wildcard_file"
     return 0
   fi
@@ -273,11 +286,11 @@ emit_connect_port_args() {
 # Fills the named array with the TCP and UDP connect-port rules Landlock can actually enforce.
 #
 # The policy language names a host, a port and a transport, Landlock knows only ports per transport.
-# A rule naming no port therefore cannot be expressed. Only a LOOPBACK host may name no port: a
-# section that holds one leaves that transport's network layer off and says so, which is what the
-# shipped policies do, and the no-network container is that rule's boundary. A concrete port beside
-# it gets no Landlock rule either, because the ports of the other rules would otherwise close
-# loopback to every port but theirs; the connect guard alone enforces it, by host and port, and the
+# A rule naming no port therefore cannot be expressed: a section that holds one leaves that
+# transport's network layer off and says so, which is what the loopback rules of the shipped
+# policies do. A concrete port beside it gets no Landlock rule either, because the ports of the
+# other rules would otherwise close that host to every port but theirs; the connect guard alone
+# enforces both, by host and port, with the egress broker for a host name, and the
 # log says so. Only an explicit
 # star or an omitted port is that wildcard; "host:0" names no port that exists and is a policy
 # mistake, not a licence to switch the layer off. TCP and UDP are collected apart, so a wildcard on

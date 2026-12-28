@@ -372,6 +372,9 @@ stop_haproxy_child() {
 # address rule accepts it. Addresses are grouped by port in the same way, because the guard lets a
 # connection to any address through on the port of a name rule and leaves the host to the broker: an
 # address accepted on every port would open that port to it. A rule with no port is held to no port.
+# A name rule with no port has no port term to stop at, so every connection would wait for its first
+# bytes, loopback ones included. Beside one, a connection an address rule allows is therefore
+# accepted before any name is read, except one to the placeholder, which stands for a name.
 # Name matching is case-insensitive. Assumes
 # it is called where its output belongs, inside the frontend and after set-dst, and that
 # refuse_wildcard_host_name is defined, as it is wherever phobos-common.sh was sourced.
@@ -408,6 +411,23 @@ haproxy_allow_rules() {
     [[ -z "$key" ]] && continue
     tag="p${key}"
     [[ "$key" == "*" ]] && tag="pany"
+    condition="allowed_dst_${tag}"
+    printf '    acl allowed_dst_%s dst -m ip %s\n' "$tag" "$(printf '%s\n' ${addresses_by_port[$key]} | sort -u | tr '\n' ' ' | sed 's/ $//')"
+    if [[ "$key" != "*" ]]; then
+      printf '    acl allowed_port_%s dst_port %s\n' "$tag" "$key"
+      condition="allowed_port_${tag} allowed_dst_${tag}"
+    fi
+    address_conditions+=("$condition")
+  done < <(printf '%s\n' "${!addresses_by_port[@]}" | sort)
+  if [[ -n "${names_by_port["*"]:-}" ]]; then
+    for condition in "${address_conditions[@]}"; do
+      printf '    tcp-request content accept if %s !{ dst -m ip %s }\n' "$condition" "$PHB_BROKER_PLACEHOLDER_IP"
+    done
+  fi
+  while read -r key; do
+    [[ -z "$key" ]] && continue
+    tag="p${key}"
+    [[ "$key" == "*" ]] && tag="pany"
     condition="exact_sni_${tag}"
     printf '    acl exact_sni_%s req.ssl_sni -m str -i %s\n' "$tag" "$(printf '%s\n' ${names_by_port[$key]} | sort -u | tr '\n' ' ' | sed 's/ $//')"
     if [[ "$key" != "*" ]]; then
@@ -420,19 +440,9 @@ haproxy_allow_rules() {
     printf '    tcp-request content reject if %s !{ var(txn.hostip) -m found }\n' "$condition"
     conditions+=("$condition")
   done < <(printf '%s\n' "${!names_by_port[@]}" | sort)
-  while read -r key; do
-    [[ -z "$key" ]] && continue
-    tag="p${key}"
-    [[ "$key" == "*" ]] && tag="pany"
-    condition="allowed_dst_${tag}"
-    printf '    acl allowed_dst_%s dst -m ip %s\n' "$tag" "$(printf '%s\n' ${addresses_by_port[$key]} | sort -u | tr '\n' ' ' | sed 's/ $//')"
-    if [[ "$key" != "*" ]]; then
-      printf '    acl allowed_port_%s dst_port %s\n' "$tag" "$key"
-      condition="allowed_port_${tag} allowed_dst_${tag}"
-    fi
+  for condition in "${address_conditions[@]}"; do
     printf '    tcp-request content accept if %s\n' "$condition"
-    address_conditions+=("$condition")
-  done < <(printf '%s\n' "${!addresses_by_port[@]}" | sort)
+  done
   printf '    tcp-request content accept if { req.ssl_hello_type 1 }\n'
   for condition in "${conditions[@]}" "${address_conditions[@]}"; do
     printf '    use_backend to_dst if %s\n' "$condition"

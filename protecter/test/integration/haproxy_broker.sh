@@ -41,6 +41,7 @@ cleanup() {
   [[ -n "${relay_pid:-}" ]] && kill "$relay_pid" 2>/dev/null
   [[ -n "${speaker_pid:-}" ]] && kill "$speaker_pid" 2>/dev/null
   [[ -n "${ungranted_pid:-}" ]] && kill "$ungranted_pid" 2>/dev/null
+  [[ -n "${fixed_pid:-}" ]] && kill "$fixed_pid" 2>/dev/null
   [[ -n "${real_pid:-}" ]] && kill "$real_pid" 2>/dev/null
   [[ -n "${decoy_pid:-}" ]] && kill "$decoy_pid" 2>/dev/null
   [[ -n "${loopback_pid:-}" ]] && kill "$loopback_pid" 2>/dev/null
@@ -729,6 +730,85 @@ kill "$speaker_pid" "$ungranted_pid" 2> /dev/null || true
 sf_broker_pid=""
 speaker_pid=""
 ungranted_pid=""
+
+# A name rule with no port covers every port of the name. Every connection then reaches the broker, so
+# beside it a loopback rule with no port, as the shipped policies carry, must neither wait for a
+# ClientHello nor swallow the connections to the placeholder, which stand for the name.
+OPEN_PORT=39515
+BESIDE_PORT=39517
+FIXED_PORT=39518
+spec_ap="$WORK/spec-ap"
+mkdir -p "$spec_ap"
+printf 'localhost *\nallowed.example *\n' > "$spec_ap/net.rules"
+"$WORK/upstream" "$REAL_IP" "$OPEN_PORT" "$WORK/open.marker" > "$WORK/open.out" 2>&1 &
+speaker_pid=$!
+"$WORK/upstream" "$SPEAKER_IP" "$BESIDE_PORT" "$WORK/beside.marker" "220 beside ready" > "$WORK/beside.out" 2>&1 &
+ungranted_pid=$!
+for _ in $(seq 1 "$LISTENER_WAIT_ATTEMPTS"); do grep -q UPSTREAM-LISTENING "$WORK/open.out" 2>/dev/null && break; sleep "$LISTENER_WAIT_SECONDS"; done
+for _ in $(seq 1 "$LISTENER_WAIT_ATTEMPTS"); do grep -q UPSTREAM-LISTENING "$WORK/beside.out" 2>/dev/null && break; sleep "$LISTENER_WAIT_SECONDS"; done
+ap_endpoint=""
+start_egress_broker "$spec_ap" "$spec_ap/net.rules" "$haproxy_bin" "127.0.0.1:${DNSPORT}" ap_endpoint sf_broker_pid
+rm -f "$WORK/real.marker" "$WORK/open.marker"
+for port in "$UPORT" "$OPEN_PORT"; do
+  "$WORK/guard" --rules "$spec_ap/net.rules" --broker "$ap_endpoint" -- \
+    timeout 3 openssl s_client -connect "${PHB_BROKER_PLACEHOLDER_IP}:${port}" -servername allowed.example -quiet < /dev/null \
+    > "$WORK/ap.client.out" 2>&1 || true
+done
+sleep 0.6
+if [[ -f "$WORK/real.marker" && -f "$WORK/open.marker" ]]; then
+  ok "a name rule with no port reaches the name's address on two different ports"
+else
+  bad "a name rule with no port reaches the name's address on two different ports" "first=$([[ -f "$WORK/real.marker" ]] && echo yes || echo no) second=$([[ -f "$WORK/open.marker" ]] && echo yes || echo no)"
+fi
+"$WORK/guard" --rules "$spec_ap/net.rules" --broker "$ap_endpoint" -- \
+  "$WORK/reader" "$SPEAKER_IP" "$BESIDE_PORT" "$BANNER_WAIT_MILLISECONDS" > "$WORK/ap.client.out" 2>&1 || true
+if grep -q '^BANNER 220 beside ready' "$WORK/ap.client.out"; then
+  ok "beside it, a loopback server that speaks first is still heard at once"
+else
+  bad "beside it, a loopback server that speaks first is still heard at once" "client=$(cat "$WORK/ap.client.out")"
+fi
+rm -f "$WORK/open.marker"
+"$WORK/guard" --rules "$spec_ap/net.rules" --broker "$ap_endpoint" -- \
+  timeout 3 openssl s_client -connect "[::ffff:${PHB_BROKER_PLACEHOLDER_IP}]:${OPEN_PORT}" -servername allowed.example -quiet < /dev/null \
+  > "$WORK/ap.client.out" 2>&1 || true
+sleep 0.6
+if [[ -f "$WORK/open.marker" ]]; then
+  ok "the placeholder stands for the name in its IPv4-mapped spelling too, as a Java virtual machine writes it"
+else
+  bad "the placeholder stands for the name in its IPv4-mapped spelling too" "client=$(cat "$WORK/ap.client.out")"
+fi
+stop_haproxy_child "$sf_broker_pid"
+# The address rule below names a port, so it alone is accepted before any name is read, and only there.
+printf '%s %s\nallowed.example *\n' "$SPEAKER_IP" "$FIXED_PORT" > "$spec_ap/net.rules"
+"$WORK/upstream" "$SPEAKER_IP" "$FIXED_PORT" "$WORK/fixed.marker" "220 fixed ready" > "$WORK/fixed.out" 2>&1 &
+fixed_pid=$!
+for _ in $(seq 1 "$LISTENER_WAIT_ATTEMPTS"); do grep -q UPSTREAM-LISTENING "$WORK/fixed.out" 2>/dev/null && break; sleep "$LISTENER_WAIT_SECONDS"; done
+start_egress_broker "$spec_ap" "$spec_ap/net.rules" "$haproxy_bin" "127.0.0.1:${DNSPORT}" ap_endpoint sf_broker_pid
+rm -f "$WORK/open.marker" "$WORK/beside.marker"
+"$WORK/guard" --rules "$spec_ap/net.rules" --broker "$ap_endpoint" -- \
+  timeout 3 openssl s_client -connect "${REAL_IP}:${OPEN_PORT}" -servername forbidden.example -quiet < /dev/null \
+  > "$WORK/ap.client.out" 2>&1 || true
+"$WORK/guard" --rules "$spec_ap/net.rules" --broker "$ap_endpoint" -- \
+  timeout 7 "$WORK/client" "$SPEAKER_IP" "$BESIDE_PORT" >> "$WORK/ap.client.out" 2>&1 || true
+sleep 0.6
+if [[ ! -f "$WORK/open.marker" && ! -f "$WORK/beside.marker" ]]; then
+  ok "and a name rule with no port opens no other host, nor another port of an address beside it, with another name in the ClientHello or with none"
+else
+  bad "a name rule with no port opens no other host" "other name=$([[ -f "$WORK/open.marker" ]] && echo reached || echo no) no name=$([[ -f "$WORK/beside.marker" ]] && echo reached || echo no)"
+fi
+"$WORK/guard" --rules "$spec_ap/net.rules" --broker "$ap_endpoint" -- \
+  "$WORK/reader" "$SPEAKER_IP" "$FIXED_PORT" "$BANNER_WAIT_MILLISECONDS" > "$WORK/ap.client.out" 2>&1 || true
+if grep -q '^BANNER 220 fixed ready' "$WORK/ap.client.out"; then
+  ok "while the address is reached at once on the port its own rule names"
+else
+  bad "the address is reached at once on the port its own rule names" "client=$(cat "$WORK/ap.client.out")"
+fi
+stop_haproxy_child "$sf_broker_pid"
+kill "$speaker_pid" "$ungranted_pid" "$fixed_pid" 2> /dev/null || true
+sf_broker_pid=""
+speaker_pid=""
+ungranted_pid=""
+fixed_pid=""
 
 # The whole network layer, end to end: it writes the placeholder to /etc/hosts, starts the broker
 # with the resolver, and the command then resolves the name with no DNS, connects, and reaches the

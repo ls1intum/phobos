@@ -55,17 +55,18 @@ Landlock can only add rights further down a path. Either grant the nested path a
 its ancestor holds, or stop naming it: it already inherits the ancestor's rights. Different
 rights, with neither side a subset, are allowed and produce the union.
 
-### An external host names no port
+### A rule opens every port of a host
+
+This is not an error. The run starts, and the network layer says on standard error:
 
 ```
-Policy unenforceable: 'repo.example.org' names a host with no port. Landlock enforces ports,
-not hosts, so an external host with no port cannot be enforced. Name a concrete port, and rely
-on a no-network container as the outer boundary. (PHB-EPOLICY)
+network: a [connect] rule allows 'repo.example.org' on every tcp port, which no Landlock rule can hold to that host
 ```
 
-Name a concrete port. Only a host that is exactly one loopback address can leave it out. Phobos
-refuses a range such as `127.0.0.1/1` and a name such as `127.evil.example` too, and names the file
-and the line.
+The rule names no port, so it covers all of them. The connect guard holds the address, and the
+egress broker holds a host name, without a second rule in the kernel. If you meant one port, write
+it: `allow repo.example.org:443`. For `allow *` the line is a `NOTICE`, because nothing then limits
+where the run connects over that transport.
 
 ### A loopback wildcard sits beside a concrete port
 
@@ -73,7 +74,7 @@ This is not an error. The run starts, and the network layer says on standard err
 
 ```
 network: '127.0.0.1:*' names no port; the Landlock network layer stays off, and the connect guard filters this run
-network: the tcp ports 443 named beside it get no Landlock rule either, since Landlock cannot keep loopback open on every port and close the rest, so the connect guard alone enforces them, by host and port
+network: the tcp ports 443 named beside it get no Landlock rule either, since Landlock cannot keep one host open on every port and close the rest, so the connect guard alone enforces them, by host and port
 ```
 
 **The wildcard is usually not yours.** Both shipped base policies name three loopback rules

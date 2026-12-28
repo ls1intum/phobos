@@ -1911,6 +1911,23 @@ static void test_connect_ranges(void) {
           permits_v4("104.16.5.5", 12345));
     check("an any-port range refuses an out-of-range address", !permits_v4("8.8.8.8", 12345));
 
+    reset_behaviour();
+    remember_rule("192.0.2.10", "*", false);
+    check("an any-port address rule permits its address on any port", permits_v4("192.0.2.10", 12345));
+    check("an any-port address rule refuses another address", !permits_v4("192.0.2.11", 12345));
+
+    reset_behaviour();
+    remember_rule("example.org", "*", false);
+    check("an any-port name rule leaves the host to the broker on any port", permits_v4("9.9.9.9", 12345));
+
+    reset_behaviour();
+    remember_rule("*", "*", false);
+    check("an any-port star permits any address on any port", permits_v4("9.9.9.9", 12345));
+    struct in_addr datagram_peer;
+    inet_pton(AF_INET, "9.9.9.9", &datagram_peer);
+    check("and leaves the other transport closed",
+          !connection_permitted(AF_INET, &datagram_peer, 12345, true));
+
     struct in6_addr network;
     struct in6_addr probe;
     memset(&network, 0, sizeof(network));

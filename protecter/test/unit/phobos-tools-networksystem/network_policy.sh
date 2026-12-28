@@ -2,8 +2,8 @@
 # Tests how build_network_args turns a network allow-list into Landlock TCP-port rules.
 #
 # Landlock enforces ports, not hosts. The policy is therefore "both": a concrete port is
-# enforced by the kernel, a loopback host with no port is tolerated because the no-network
-# container is its boundary, and a non-loopback host with no port is refused rather than
+# enforced by the kernel, a host with no port leaves the kernel's port layer off for that transport
+# and leaves the host to the connect guard, and such a grant beyond loopback is named rather than
 # left to the connect guard alone. This suite pins each of those, in both directions.
 set -uo pipefail
 
@@ -51,17 +51,17 @@ r="$(run_rules "127.0.0.1 8080")"
 [[ "$(field "$r" 2)" == "--connect-tcp 8080" ]] && ok "a loopback concrete port is enforced too" || bad "a loopback concrete port is enforced too" "--connect-tcp 8080" "$(field "$r" 2)"
 
 echo
-echo "== a loopback host with no port is tolerated, the layer stays off =="
+echo "== a loopback host with no port leaves the layer off =="
 r="$(run_rules "127.0.0.1 *
 ::1 *")"
 [[ "$(field "$r" 1)" == 0 && -z "$(field "$r" 2)" ]] && ok "loopback wildcards emit no port rule" || bad "loopback wildcards emit no port rule" "exit 0, no args" "exit $(field "$r" 1), args [$(field "$r" 2)]"
 [[ "$(field "$r" 3)" == *"network layer stays off"* ]] && ok "and it says the layer stays off" || bad "and it says the layer stays off" "a log line saying the layer stays off" "$(field "$r" 3)"
 
 echo
-echo "== every spelling of a single loopback address with no port is tolerated =="
+echo "== every spelling of a single loopback address with no port is taken as loopback =="
 for host in localhost 127.0.0.1 127.7.7.7 127.0.0.1/32 127.0.0.0 127.255.255.255 ::1 ::FFFF:7F00:1 0:0:0:0:0:0:0:1 0000:0000:0000:0000:0000:0000:0000:0001 ::ffff:127.0.0.1 ::ffff:7f00:1 ::ffff:127.9.9.9/128 ::1/128; do
   r="$(run_rules "${host} *")"
-  if [[ "$(field "$r" 1)" == 0 && -z "$(field "$r" 2)" && "$(field "$r" 3)" == *"network layer stays off"* ]]; then
+  if [[ "$(field "$r" 1)" == 0 && -z "$(field "$r" 2)" && "$(field "$r" 3)" == *"network layer stays off"* && "$(field "$r" 3)" != *"on every tcp port"* ]]; then
     ok "${host} with no port is loopback, and the layer stays off"
   else
     bad "${host} with no port is loopback, and the layer stays off" "exit 0, no args, the layer stays off" "exit $(field "$r" 1): $(field "$r" 3)"
@@ -71,13 +71,13 @@ done
 echo
 echo "== what only starts like loopback, or is wider than one address, is not loopback =="
 # 127.0.0.1/1 is half the IPv4 space to the connect guard, 127.evil.example is a name a resolver may map anywhere, and a
-# range of loopback is more than one address; none of them may stretch the tolerance for a loopback rule with no port.
+# range of loopback is more than one address; a rule that opens every port of one of them is named in the log.
 for host in 127.0.0.1/1 127.0.0.0/8 127.0.0.1/31 127.evil.example 127.0.0.1.example.org 128.0.0.1 126.255.255.255 0.0.0.0 ::2 ::1/64 ::/0 ::ffff:128.0.0.1 ::ffff:127.0.0.1/96 ::ffff:0:1 1::1 localhost.example.org localhost/8 127.0.0.1/ ::1/ localhost/; do
   r="$(run_rules "${host} *")"
-  if [[ "$(field "$r" 1)" == "${PHB_EPOLICY}" && "$(field "$r" 3)" == *"names a host with no port"* && -z "$(field "$r" 2)" ]]; then
-    ok "${host} with no port is refused with PHB-EPOLICY"
+  if [[ "$(field "$r" 1)" == 0 && "$(field "$r" 3)" == *"allows '${host}' on every tcp port"* && -z "$(field "$r" 2)" ]]; then
+    ok "${host} with no port is named as a host beyond loopback"
   else
-    bad "${host} with no port is refused with PHB-EPOLICY" "exit ${PHB_EPOLICY} naming the unenforceable host" "exit $(field "$r" 1): $(field "$r" 3)"
+    bad "${host} with no port is named as a host beyond loopback" "exit 0, no args, a line naming the host" "exit $(field "$r" 1): $(field "$r" 3)"
   fi
 done
 r="$(run_rules "127.0.0.1/1 8080")"
@@ -86,19 +86,24 @@ r="$(run_rules "127.evil.example 443")"
 [[ "$(field "$r" 1)" == 0 && "$(field "$r" 2)" == "--connect-tcp 443" ]] && ok "and a name that starts like loopback is still an ordinary name with a concrete port" || bad "and a name that starts like loopback is still an ordinary name with a concrete port" "--connect-tcp 443" "exit $(field "$r" 1): $(field "$r" 2) $(field "$r" 3)"
 
 echo
-echo "== a non-loopback host with no port is refused =="
-# report() writes the refusal to stderr, which run_rules captures in field 3.
-r="$(run_rules "example.com *")"
-if [[ "$(field "$r" 1)" == "${PHB_EPOLICY}" && "$(field "$r" 3)" == *"names a host with no port"* ]]; then
-  ok "an external wildcard is refused with PHB-EPOLICY"
+echo "== every port of a host beyond loopback is accepted, and said =="
+r="$(run_rules "127.0.0.1 *
+example.com *
+192.0.2.10 443")"
+if [[ "$(field "$r" 1)" == 0 && -z "$(field "$r" 2)" && "$(field "$r" 3)" == *"allows 'example.com' on every tcp port"* && "$(field "$r" 3)" == *"tcp ports 443"* ]]; then
+  ok "a name with no port leaves the layer off, and is named although a loopback rule stands before it"
 else
-  bad "an external wildcard is refused with PHB-EPOLICY" "exit ${PHB_EPOLICY} naming the unenforceable host" "exit $(field "$r" 1): $(field "$r" 3)"
+  bad "a name with no port leaves the layer off, and is named" "exit 0, no args, lines naming example.com and port 443" "exit $(field "$r" 1), args [$(field "$r" 2)]: $(field "$r" 3)"
 fi
-if [[ -z "$(field "$r" 2)" ]]; then
-  ok "the refusal leaves stdout empty"
+r="$(run_rules "* * udp
+192.0.2.10 443")"
+if [[ "$(field "$r" 1)" == 0 && "$(field "$r" 2)" == "--connect-tcp 443" && "$(field "$r" 3)" == *"NOTICE"*"every host on every udp port"* ]]; then
+  ok "the bare star with no port is a notice, and leaves the other transport's port rule in place"
 else
-  bad "the refusal leaves stdout empty" "no output on stdout" "$(field "$r" 2)"
+  bad "the bare star with no port is a notice, and leaves the other transport alone" "exit 0, --connect-tcp 443, a notice for udp" "exit $(field "$r" 1), args [$(field "$r" 2)]: $(field "$r" 3)"
 fi
+r="$(run_rules "example.com 0")"
+[[ "$(field "$r" 1)" == "${PHB_EPOLICY}" ]] && ok "port 0 is still refused, it is not another spelling of every port" || bad "port 0 is still refused" "exit ${PHB_EPOLICY}" "exit $(field "$r" 1): $(field "$r" 3)"
 
 echo
 echo "== a loopback wildcard beside a concrete port is accepted, and the guard alone enforces the port =="

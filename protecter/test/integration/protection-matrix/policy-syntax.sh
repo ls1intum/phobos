@@ -77,19 +77,18 @@ echo "== [connect] lines that are refused as a policy error =="
 for line in \
   "allow 127.0.0.1:0" "allow 127.0.0.1:65536" "allow 127.0.0.1:99999" "allow 127.0.0.1:-1" "allow 127.0.0.1:abc" \
   "allow 127.0.0.1:080" "allow 127.0.0.1:0x50" "allow :80" "allow" "ALLOW 127.0.0.1:80" "allow 127.0.0.1:80 TCP" \
-  "allow 127.0.0.1:80 sctp" "allow 127.0.0.1:80 tcp extra" "allow ::1:80" "allow [::1" "allow *" "allow *:*" \
-  "allow *.example.org" "allow ex*mple.org:80" "allow example.org" "allow 2001:db8::/32" \
+  "allow 127.0.0.1:80 sctp" "allow 127.0.0.1:80 tcp extra" "allow ::1:80" "allow [::1" "allow 2001:db8::1" \
+  "allow *.example.org" "allow ex*mple.org:80" \
   "allow 256.1.1.1:80" "allow 1.2.3:80" "allow 1.2.3.4.5:80" "allow 127.1:80" "allow 2130706433:80" "allow 01.2.3.4:80" \
   "allow 127.0.0.1/33:80" "allow 127.0.0.1/-1:80" "allow 127.0.0.1/abc:80" "allow 127.0.0.1/:80" "allow 0.0.0.0/0:80" \
   "allow [::/0]:80" "allow [::1/129]:80" "allow 127.0.0.1:" "allow [::1]:" "allow [::1::2]:80" "allow [fe80::1%eth0]:80" \
-  "allow example.org/24:80" "allow 127.0.0.1/1" "allow 127.0.0.0/8" "allow 127.0.0.1/31" "allow 127.evil.example" \
-  "allow 128.0.0.1" "allow [::ffff:128.0.0.1]" "allow [::1/64]"; do
+  "allow example.org/24:80" "allow example.org:0"; do
   refused "[connect] ${line}" "$PHB_EPOLICY" "[connect]" "$line"
 done
 
 echo
 echo "== [connect] host names need a resolver the run does not have =="
-for line in "allow example.org:443" "allow example.org.:443" "allow -bad.example:80" "allow under_score.example:80" \
+for line in "allow example.org" "allow example.org:443" "allow example.org.:443" "allow -bad.example:80" "allow under_score.example:80" \
   "allow LOCALHOST:80" "allow 0x7f.1:80"; do
   refused "[connect] ${line}" "$PHB_ERUNTIME" "[connect]" "$line"
 done
@@ -100,6 +99,9 @@ if (( PM_ABI < 10 )); then
   if grep -q 'cannot enforce UDP port rules' "$PM_ERR"; then ok "and below Landlock version 10 the enforcer says it cannot enforce the port"; else bad "and below Landlock version 10 the enforcer says it cannot enforce the port" "$(pm_describe)"; fi
 fi
 accepted "a udp rule with no port, which the guard alone enforces" "[connect]" "allow 127.0.0.1 udp"
+for line in "allow 127.0.0.1/1" "allow 127.0.0.0/8" "allow 128.0.0.1" "allow [::1/64]" "allow 192.0.2.1:*" "allow [2001:db8::1]:*" "allow 2001:db8::/32" "allow *" "allow *:*" "allow *:* udp"; do
+  accepted "[connect] ${line}, every port of a host beyond one loopback address" "[connect]" "$line"
+done
 
 echo
 echo "== [bind] lines =="
