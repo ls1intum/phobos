@@ -107,7 +107,7 @@ run them by hand.
 | `scoping-test.sh` | Landlock scoping: a sandboxed process can neither signal a process outside its domain nor reach an abstract UNIX socket there |
 | `ioctl-device-test.sh` | the ioctl right on a device and the `[ioctl]` section: a pseudo-terminal exchange works with read, write and ioctl on `/dev/pts`, stops at the first ioctl without the right, is refused at the open with the right alone, and another device stays refused; an entry on the link `/dev/ptmx` ends the run |
 | `process-groups-test.sh` | the supervisors' virtual sessions and groups: the tester pattern (setsid, getpgid, killpg) and SwiftPM's (posix_spawn with a group of zero) work and leave the tester alive, a program that did setsid is still ended at the timeout, the errors Linux gives for a group leader, a missing group, a non-child and a negative group, and the lock alone still refuses |
-| `seccomp-networksystem-test.sh` | the connect guard inside the image: an allowed destination connects, a forbidden one is refused, neither can be redirected, and a rule for one transport admits nothing on the other |
+| `seccomp-networksystem-test.sh` | the connect guard inside the image: an allowed destination connects, a forbidden one is refused, neither can be redirected, a rule for one transport admits nothing on the other, and the Java HTTP client works |
 
 ## The protection matrix, run by `build.yml` inside the run-phase image
 

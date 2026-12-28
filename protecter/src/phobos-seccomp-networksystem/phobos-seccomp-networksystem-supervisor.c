@@ -315,8 +315,16 @@ static bool send_proxy_v2_header(int socket_descriptor, const struct sockaddr_st
     return true;
 }
 
+/* Makes a socket of this supervisor non-blocking, and so the command's descriptor for it too. */
+static void make_non_blocking(int descriptor) {
+    int flags = fcntl(descriptor, F_GETFL);
+    if (flags >= 0) {
+        (void)fcntl(descriptor, F_SETFL, flags | O_NONBLOCK);
+    }
+}
+
 bool connect_on_behalf(int notify_descriptor, struct seccomp_notif_resp *response,
-                       __u64 id, int target_descriptor, int family,
+                       __u64 id, pid_t owner, int target_descriptor, int family,
                        const struct sockaddr *address, socklen_t length) {
     int outward;
     if (broker_set) {
@@ -344,13 +352,17 @@ bool connect_on_behalf(int notify_descriptor, struct seccomp_notif_resp *respons
             hand_broker_token();
         }
     }
+    int replaced_flags = fd_open_flags(owner, target_descriptor);
+    if (replaced_flags & O_NONBLOCK) {
+        make_non_blocking(outward);
+    }
     struct seccomp_notif_addfd addfd;
     memset(&addfd, 0, sizeof(addfd));
     addfd.id = id;
     addfd.flags = SECCOMP_ADDFD_FLAG_SETFD;
     addfd.srcfd = (__u32)outward;
     addfd.newfd = (__u32)target_descriptor;
-    addfd.newfd_flags = 0;
+    addfd.newfd_flags = (__u32)(replaced_flags & O_CLOEXEC);
     if (ioctl(notify_descriptor, SECCOMP_IOCTL_NOTIF_ADDFD, &addfd) < 0) {
         if (errno != ENOENT) {
             answer(notify_descriptor, response, id, 0, -errno);
@@ -431,8 +443,8 @@ static void service_connect(int notify_descriptor, struct seccomp_notif *request
         return;
     }
     if (provenance == FD_TYPE_STREAM) {
-        if (connect_on_behalf(notify_descriptor, response, request->id, target_descriptor,
-                              where.family, (const struct sockaddr *)&storage, length)) {
+        if (connect_on_behalf(notify_descriptor, response, request->id, request->pid,
+                              target_descriptor, where.family, (const struct sockaddr *)&storage, length)) {
             release_held_socket(inode);
         }
         return;
@@ -480,10 +492,7 @@ static void service_socket(int notify_descriptor, struct seccomp_notif *request,
         return;
     }
     if (type & SOCK_NONBLOCK) {
-        int flags = fcntl(made, F_GETFL);
-        if (flags >= 0) {
-            (void)fcntl(made, F_SETFL, flags | O_NONBLOCK);
-        }
+        make_non_blocking(made);
     }
     if (tracked && base_type == SOCK_DGRAM && !attach_receive_filter(made)) {
         report_refused_unfiltered_socket(domain, type);

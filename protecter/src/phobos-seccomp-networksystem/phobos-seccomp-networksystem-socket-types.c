@@ -15,6 +15,8 @@ static const char LOOPBACK_DEVICE[] = "lo";
 
 /* Long enough for "/proc/<pid>/fd/<descriptor>" and for the "socket:[<inode>]" it points to. */
 static constexpr size_t PROC_FD_LINK_LENGTH = 64;
+/* Long enough for any line of "/proc/<pid>/fdinfo/<descriptor>" up to the one that names the flags. */
+static constexpr size_t PROC_FDINFO_LINE_LENGTH = 64;
 
 /* One remembered socket: its inode and its type. */
 struct socket_type_entry {
@@ -71,6 +73,21 @@ uint64_t fd_socket_inode(pid_t owner_pid, int descriptor) {
         return 0;
     }
     return (uint64_t)inode;
+}
+
+int fd_open_flags(pid_t owner_pid, int descriptor) {
+    char path[PROC_FD_LINK_LENGTH];
+    char line[PROC_FDINFO_LINE_LENGTH];
+    unsigned int flags = 0;
+    snprintf(path, sizeof(path), "/proc/%d/fdinfo/%d", (int)owner_pid, descriptor);
+    FILE *information = fopen(path, "re");
+    if (information == nullptr) {
+        return 0;
+    }
+    while (fgets(line, sizeof(line), information) != nullptr && sscanf(line, "flags: %o", &flags) != 1) {
+    }
+    fclose(information);
+    return (int)flags;
 }
 
 bool socket_local_port(int descriptor, int *family, uint16_t *port) {
