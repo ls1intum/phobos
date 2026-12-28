@@ -14,8 +14,10 @@
             "Usage: phobos-seccomp-networksystem [--verbose] [--rules FILE] [--broker ADDRESS:PORT] "
             "[--allow-ephemeral-listen] [--allow-ephemeral-udp-bind] [--landlock-bin PATH] "
             "[--report-filesystem] [--group-lock-above] [--broker-log-fd N] "
+            "[--name-responder ADDRESS:PORT [--nameserver ADDRESS]...] "
             "-- COMMAND [ARGUMENTS...]\n"
-            "       phobos-seccomp-networksystem [--verbose] --resolve --resolver ADDRESS[:PORT] -- NAME...\n");
+            "       phobos-seccomp-networksystem [--verbose] --resolve --resolver ADDRESS[:PORT] -- NAME...\n"
+            "       phobos-seccomp-networksystem [--verbose] --answer-names -- NAME...\n");
     exit(EXIT_CODE_USAGE);
 }
 
@@ -81,6 +83,26 @@ void parse_arguments(int argument_count, char *arguments[], struct guard_options
                 print_usage_and_exit();
             }
             options->resolver_endpoint = arguments[index];
+            continue;
+        }
+        if (strcmp(arguments[index], "--answer-names") == 0) {
+            options->answer_names = true;
+            continue;
+        }
+        if (strcmp(arguments[index], "--name-responder") == 0) {
+            index++;
+            if (index >= argument_count) {
+                print_usage_and_exit();
+            }
+            options->name_responder = arguments[index];
+            continue;
+        }
+        if (strcmp(arguments[index], "--nameserver") == 0) {
+            index++;
+            if (index >= argument_count || options->nameserver_count >= NAMESERVERS_MAXIMUM) {
+                print_usage_and_exit();
+            }
+            options->nameservers[options->nameserver_count++] = arguments[index];
             continue;
         }
         if (strcmp(arguments[index], "--rules") == 0) {

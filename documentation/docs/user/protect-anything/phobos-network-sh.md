@@ -102,8 +102,9 @@ rather than leaving that to a flag a run could forget.
 The broker is an HAProxy on loopback. The guard hands it every allowed connection with a PROXY
 protocol header naming the destination the command meant, and the broker decides the host:
 
-- For an **exact name** it does not trust the header at all. It resolves the name itself,
-  through the resolver you gave, and connects only to that address.
+- For a **name** it does not trust the header at all. It resolves the name the ClientHello presents
+  itself, through the resolver you gave, and connects only to that address. The rule covers the name
+  and its [subdomains](/user/policy-reference/connect#subdomains-of-a-name).
 - For an **address**, a range or `*`, the header's destination is used unchanged.
 
 The broker decides a connection to a port no name rule names at once. On a port a name rule
@@ -111,13 +112,19 @@ names, it reads the TLS host name first. A server there that speaks first, as SM
 do, therefore reaches its client only after the broker's five-second inspection delay.
 
 A name with a star in it, such as `*.example.org`, never reaches the broker. The layer refuses
-it with `PHB-EPOLICY` before it starts anything, because a wildcard cannot resolve to an
-address.
+it with `PHB-EPOLICY` before it starts anything. Write the name without the star.
 
 An exact name needs a resolver, and the layer refuses the run with `PHB-ERUNTIME` where none
 was given rather than running without the host-name enforcement the rule asked for. Each exact
 name is mapped to a loopback placeholder in `/etc/hosts` beforehand, so the command's own name
 resolution succeeds without a DNS query the guard would refuse.
+
+No `/etc/hosts` line can stand for every subdomain. For a name of two labels or more the layer
+therefore starts a name responder on loopback, outside the sandbox. The guard connects a UDP socket
+to it whenever the command connects one to port 53 of its own nameserver. The nameservers are the
+first three in `/etc/resolv.conf` and `127.0.0.1`. The responder gives the same placeholder for a
+name the policy covers and says that any other name does not exist. It asks no other server. A `udp`
+rule that grants the nameserver wins, and the command then reaches the nameserver itself.
 
 Starting the broker changes the run's posture, and the layer says so on standard error: the
 broker's onward connection needs a real network, so a rule that names a host cannot work in a
@@ -159,7 +166,9 @@ The connect guard is the run's one supervisor when this layer is on, so it print
   loopback device gives `listen outside the Loopback Interface`. A datagram socket its receive
   filter cannot be attached to gives `open the Socket Type unfiltered (AF_INET, SOCK_DGRAM)`. A
   refused socket option gives `set the Socket Option SO_BINDTODEVICE`, and the same for
-  `SO_BINDTOIFINDEX`, `IP_RECVERR` and `IPV6_RECVERR`.
+  `SO_BINDTOIFINDEX`, `IP_RECVERR` and `IPV6_RECVERR`. Where the name responder runs, the guard
+  answers the last two on a UDP socket as done and sets nothing. The GNU C library asks for them
+  before each lookup and gives up when they fail.
 - **A UNIX socket.** The guard refuses every connect to a UNIX socket. It prints `connect to the
   Socket File '<path>'` only for the command and what the command started. Each layer's shell asks
   the name service cache for the user at start-up, and the guard refuses that as well, but those

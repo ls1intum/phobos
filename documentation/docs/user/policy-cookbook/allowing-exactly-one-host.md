@@ -108,9 +108,9 @@ affected.
 
 - A name rule assumes a networked container, so it cannot work under `--network none`. The
   layer says so on standard error before it starts the broker.
-- Phobos refuses a wildcard-label rule, `allow *.example.org:443`, with `PHB-EPOLICY`. A
-  wildcard cannot resolve to an address, so the broker could only compare it with the name the
-  sandboxed command presents. Name each host exactly.
+- A `tcp` rule for a name covers its
+  [subdomains](/user/policy-reference/connect#subdomains-of-a-name), so name the narrowest host you
+  need. Phobos refuses a rule with a star in the name, `allow *.example.org:443`, with `PHB-EPOLICY`.
 - A datagram rule, `allow 203.0.113.53:53 udp`, gets a kernel-enforced port only from Landlock
   version 10. Below it, and beside a udp loopback rule with no port on every kernel, the guard
   alone holds it. It can name a host,

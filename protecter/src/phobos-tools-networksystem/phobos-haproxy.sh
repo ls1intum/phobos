@@ -11,7 +11,8 @@
 # host name from the TLS ClientHello, which the guard cannot see. For an exact host name it does
 # not trust the header's destination at all: it resolves the name itself, through its own
 # resolver, and connects to that address, so a command that presents an allowed name but aims at
-# some other address is still sent only to where the name resolves. A rule that names an address
+# some other address is still sent only to where the name resolves. A name covers its subdomains
+# too, each resolved and held in the same way. A rule that names an address
 # or "*" is enforced by the destination the header carried, unchanged. A wildcard name has no
 # address to resolve and is refused before any config is written. net.rules
 # holds one "host port" per line, as phobos-policysystem.sh wrote it. The guard let the
@@ -89,6 +90,32 @@ udp_connect_names() {
     [[ "$proto" == "udp" ]] || continue
     [[ "$(classify_connect_host "$host")" == "exact" ]] && printf '%s\n' "${host,,}"
   done < <(sed -E 's/#.*$//' "$rules" 2>/dev/null | sed '/^[[:space:]]*$/d') | sort -u
+}
+
+# Answers whether a rule for the host covers the hosts below it as well: a name of two labels or more
+# does. A single label, such as "com" or "echo", covers itself alone, or "com" would open every host
+# that ends in it. A name written with its final dot is matched as written, so it covers no more.
+covers_subdomains() {
+  [[ "$(classify_connect_host "$1")" == "exact" && "$1" =~ ^[^.]+(\.[^.]+)+$ ]]
+}
+
+# Prints, one per line and sorted, the exact host names of the TCP rows of a net.rules file whose
+# subdomains the rule covers. These are the names the name responder answers for.
+subdomain_connect_names() {
+  local rules="$1"
+  local name
+  while read -r name; do
+    if covers_subdomains "$name"; then printf '%s\n' "$name"; fi
+  done < <(exact_connect_names "$rules")
+}
+
+# Prints the nameservers the command may ask, one per line: the three at most that the C library takes
+# from a resolv.conf, then 127.0.0.1, which it asks when it finds none there. A policy that does not let
+# the command read the file, as the shipped Java one does not, looks the same to it.
+command_nameservers() {
+  local file="$1"
+  awk '$1 == "nameserver" && NF > 1 { print $2; if (++count == 3) exit }' "$file" 2>/dev/null || true
+  printf '127.0.0.1\n'
 }
 
 # Writes the allow-list the connect guard reads when udp rules name hosts: every row of the net.rules
@@ -371,7 +398,9 @@ stop_haproxy_child() {
 # server that speaks first, so a connection there still waits out the inspect-delay before an
 # address rule accepts it. Addresses are grouped by port in the same way, because the guard lets a
 # connection to any address through on the port of a name rule and leaves the host to the broker: an
-# address accepted on every port would open that port to it. A rule with no port is held to no port.
+# address accepted on every port would open that port to it. A name of two labels or more gets a second
+# line under the same acl name, which HAProxy reads as "or", for the names that end in a dot and it.
+# A rule with no port is held to no port.
 # A name rule with no port has no port term to stop at, so every connection would wait for its first
 # bytes, loopback ones included. Beside one, a connection an address rule allows is therefore
 # accepted before any name is read, except one to the placeholder, which stands for a name.
@@ -386,6 +415,7 @@ haproxy_allow_rules() {
   local key
   local tag
   local condition
+  local suffixes
   local -A names_by_port=()
   local -A addresses_by_port=()
   local -a conditions=()
@@ -430,6 +460,11 @@ haproxy_allow_rules() {
     [[ "$key" == "*" ]] && tag="pany"
     condition="exact_sni_${tag}"
     printf '    acl exact_sni_%s req.ssl_sni -m str -i %s\n' "$tag" "$(printf '%s\n' ${names_by_port[$key]} | sort -u | tr '\n' ' ' | sed 's/ $//')"
+    suffixes=""
+    for host in $(printf '%s\n' ${names_by_port[$key]} | sort -u); do
+      if covers_subdomains "$host"; then suffixes+=" .${host}"; fi
+    done
+    if [[ -n "$suffixes" ]]; then printf '    acl exact_sni_%s req.ssl_sni -m end -i%s\n' "$tag" "$suffixes"; fi
     if [[ "$key" != "*" ]]; then
       printf '    acl exact_port_%s dst_port %s\n' "$tag" "$key"
       condition="exact_port_${tag} exact_sni_${tag}"
@@ -509,6 +544,42 @@ start_egress_broker() {
     done
     stop_haproxy_child "$pid"
   done
+  return 1
+}
+
+# Starts the name responder, which answers the command's lookups of the subdomains of the names given,
+# and hands back its "127.0.0.1:port" and its process id through the two variables named first and
+# second after the binary, so the caller stops it with stop_haproxy_child. It is the connect guard's own
+# binary in its answer mode, started outside the sandbox and before the command like the broker, and it
+# must be called plainly for the same reason. It picks its port itself and writes it to a scratch file
+# once it listens. Returns non-zero when it does not come up. Takes the specification directory, the
+# guard binary, the two variable names, then the host names. The two outputs are namerefs the caller
+# reads, which shellcheck cannot see from here, so it takes them for unused.
+# shellcheck disable=SC2034
+start_name_responder() {
+  local spec_dir="$1"
+  local guard_bin="$2"
+  local -n responder_endpoint_out="$3"
+  local -n responder_pid_out="$4"
+  shift 4
+  local scratch="${spec_dir}/${PHB_SPEC_SCRATCH}"
+  local pid
+  local listening
+  mkdir -p "$scratch"
+  : > "${scratch}/responder.endpoint"
+  ( trap - TERM; exec "$guard_bin" --answer-names -- "$@" ) < /dev/null > "${scratch}/responder.endpoint" 2> "${scratch}/responder.log" &
+  pid=$!
+  for _ in $(seq 1 60); do
+    listening="$(cat "${scratch}/responder.endpoint")"
+    if [[ -n "$listening" ]]; then
+      responder_endpoint_out="$listening"
+      responder_pid_out="$pid"
+      return 0
+    fi
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.05
+  done
+  stop_haproxy_child "$pid"
   return 1
 }
 

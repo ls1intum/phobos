@@ -27,6 +27,7 @@ where the network restriction is enabled, so there is no enable flag to read ins
 | `phobos-seccomp-networksystem/phobos-seccomp-networksystem-supervisor.c` | the decision on every trapped call, including `listen` |
 | `phobos-seccomp-networksystem/phobos-seccomp-networksystem-datagram.c` | every datagram `connect` and send, made by the supervisor from copies |
 | `phobos-seccomp-networksystem/phobos-seccomp-networksystem-resolve.c` | the resolve mode: the addresses of the host names a `udp` rule holds, looked up once |
+| `phobos-seccomp-networksystem/phobos-seccomp-networksystem-name-responder.c` | the answer mode: the responder for the subdomains of a name, and the decision on which lookups go to it |
 | `phobos-seccomp-networksystem/phobos-seccomp-networksystem-rules.c` | the allow-list and the decision on a destination |
 | `phobos-seccomp-networksystem/phobos-seccomp-networksystem-destination.c` | a destination read out of the command's memory |
 | `phobos-seccomp-networksystem/phobos-seccomp-networksystem-socket-types.c` | the type of every socket, remembered by inode, and the pin of a listener to the loopback device |
@@ -67,6 +68,28 @@ shortcuts, so a star beside a slash or a colon never counts as an address.
 The order of the refusals matters and is pinned: a missing guard and an exact name without a
 resolver both end the run **before** the notice that a broker is starting, so a run that never
 started one does not log that it did.
+
+## The name responder
+
+A stream rule for a name covers its subdomains, and no `/etc/hosts` line can stand for all of them.
+`start_name_responder` runs the guard as `phobos-seccomp-networksystem --answer-names -- NAME...`,
+outside the sandbox. `subdomain_connect_names` picks the names: `tcp` rows whose name has two labels
+or more and no final dot. The responder binds a loopback port the kernel picks and prints it. It
+answers an A question for one of the names or a subdomain with `127.0.0.2`, another type with an
+empty answer, and every other name with NXDOMAIN. It never forwards a question.
+
+The guard gets `--name-responder` and one `--nameserver` for each address of `command_nameservers`. A
+datagram `connect` that no rule grants, to port 53 of one of them, goes to the responder instead. Four
+decisions belong together here:
+
+- The guard redirects only `connect`. An unconnected sender sees the reply come from another address and
+  drops it, and its socket keeps a port that any local process can send to.
+- The guard judges the `udp` rules first, so a policy that grants the nameserver keeps its meaning.
+- `127.0.0.1` is always in the list. The C library asks it when it finds no nameserver, and a policy
+  that does not let the command read `/etc/resolv.conf`, such as the shipped Java one, looks the same.
+- The C library sets `IP_RECVERR` before each lookup and gives up when that fails. With a responder
+  the guard answers that option on a datagram socket with success and sets nothing, so the error
+  queue stays closed.
 
 ## A host name in a `udp` rule
 
@@ -161,7 +184,7 @@ socket. A `udp` rule whose host the guard cannot tie to an address needs no filt
 security module that refuses socket filters on datagram sockets gets a warning and an unfiltered
 run, and any other failure ends the run. The guard's seccomp filter refuses `IP_RECVERR` and
 `IPV6_RECVERR`, because the error queue takes the quoted payload of an ICMP error past the socket
-filter. Classic filters on TCP sockets need `CAP_NET_ADMIN`, which is why the guard pins a listener
+filter. With a name responder it reports success on a datagram socket and still sets neither. Classic filters on TCP sockets need `CAP_NET_ADMIN`, which is why the guard pins a listener
 rather than filters it.
 
 ## The guard, stage by stage

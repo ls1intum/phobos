@@ -100,7 +100,7 @@ layer that outlives the run, so its trap is what removes the specification direc
    each name, and maps the name to those real addresses in `/etc/hosts`.
 2. It reads `net.rules` for stream rules whose host is a name, and starts the egress broker where
    it finds one, mapping each such name to a loopback placeholder in `/etc/hosts` first, except a
-   name a `udp` rule already holds.
+   name a `udp` rule already holds. For the subdomains of such a name it starts the name responder.
 3. It starts the inbound filter where `accept.rules` is non-empty.
 4. It builds the Landlock port arguments from `net.rules` and `bind.rules` and wraps the rest
    of the chain in `phobos-landlock-filesystem-and-networksystem --no-filesystem`, a network-only ruleset that composes with
@@ -114,8 +114,8 @@ applied inside that child lineage, after the fork, so the supervisor that connec
 command's behalf stays unrestricted. The supervisor runs every `listen` itself, and every datagram
 `connect` and every send that names a destination, on a socket it created for the command.
 
-When the command ends, the layer's `EXIT` trap stops the egress broker and the inbound filter it
-started and removes the run's own lines from `/etc/hosts`, then passes the command's status
+When the command ends, the layer's `EXIT` trap stops the egress broker, the name responder and the inbound filter it
+started. It removes the run's own lines from `/etc/hosts`, then passes the command's status
 through unchanged.
 
 ## Stage 5: the filesystem, the resources, the command

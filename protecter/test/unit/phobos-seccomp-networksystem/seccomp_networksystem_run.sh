@@ -40,6 +40,7 @@ MODULES=(
   "${CORE}/phobos-seccomp-networksystem/phobos-seccomp-networksystem-handoff.c"
   "${CORE}/phobos-seccomp-networksystem/phobos-seccomp-networksystem-held-sockets.c"
   "${CORE}/phobos-seccomp-networksystem/phobos-seccomp-networksystem-options.c"
+  "${CORE}/phobos-seccomp-networksystem/phobos-seccomp-networksystem-name-responder.c"
   "${CORE}/phobos-seccomp-networksystem/phobos-seccomp-networksystem-receive-filter.c"
   "${CORE}/phobos-seccomp-networksystem/phobos-seccomp-networksystem-resolve.c"
   "${CORE}/phobos-seccomp-networksystem/phobos-seccomp-networksystem-rules.c"
@@ -108,6 +109,7 @@ WRAPS=(
   -Wl,--wrap=sendto
   -Wl,--wrap=process_vm_writev
   -Wl,--wrap=recv
+  -Wl,--wrap=recvfrom
   -Wl,--wrap=getrandom
   -Wl,--wrap=read
   -Wl,--wrap=reporter_task_in_domain

@@ -139,6 +139,45 @@ has "localhost is not listed" "$exact_out" "!localhost"
 has "a star is not listed" "$exact_out" "!*"
 
 echo
+echo "== a name of two labels or more covers its subdomains, and nothing else does =="
+out="$(emit "repo.example.org 443
+b.example 443
+echo 443
+dotted.example. 443
+192.0.2.10 443
+localhost 443")"
+has "the names share one suffix acl, each with its leading dot, beside the exact one" "$out" "acl exact_sni_p443 req.ssl_sni -m end -i .b.example .repo.example.org"
+has "a single label covers itself alone" "$out" "!.echo"
+has "a name written with its final dot is matched as written" "$out" "!.dotted.example."
+has "an address and localhost get no suffix" "$out" "!.192.0.2.10"
+out="$(emit "echo 443")"
+has "a single label on its own gets no suffix acl" "$out" "!-m end"
+out="$(emit "a.example 443
+b.example *")"
+has "a suffix keeps the port of its rule" "$out" "acl exact_sni_p443 req.ssl_sni -m end -i .a.example"
+has "and a rule with no port has a suffix with none" "$out" "acl exact_sni_pany req.ssl_sni -m end -i .b.example"
+printf 'a.example 443\nA.Example 8443\necho 443\ndotted.example. 443\nudp.example 53 udp\n192.0.2.3 443\nlocalhost 443\n* 443\n' > "$WORK/net.rules"
+check "the responder is given the tcp names that cover subdomains" "A.Example a.example" "$(subdomain_connect_names "$WORK/net.rules" | LC_ALL=C sort | paste -sd' ')"
+printf '# none here\nnameserver 192.0.2.1\noptions ndots:1\nnameserver 2001:db8::1\nnameserver\nnameserver 192.0.2.2\nnameserver 192.0.2.3\n' > "$WORK/resolv.conf"
+check "the command's nameservers are the first three of a resolv.conf, then the one the C library falls back to" "192.0.2.1 2001:db8::1 192.0.2.2 127.0.0.1" "$(command_nameservers "$WORK/resolv.conf" | paste -sd' ')"
+check "a missing resolv.conf leaves that one" "127.0.0.1" "$(command_nameservers "$WORK/none")"
+
+echo
+echo "== start_name_responder hands back where it listens, or fails =="
+printf '#!/bin/sh\necho "$@" > "%s"\necho 127.0.0.1:5353\nexec sleep 30\n' "$WORK/arguments" > "$WORK/answers"
+printf '#!/bin/sh\nexit 13\n' > "$WORK/fails"
+chmod +x "$WORK/answers" "$WORK/fails"
+endpoint=""
+responder=""
+start_name_responder "$WORK/spec" "$WORK/answers" endpoint responder a.example b.example
+check "the endpoint the responder wrote is handed back" "127.0.0.1:5353" "$endpoint"
+check "it is started in its answer mode with the names" "--answer-names -- a.example b.example" "$(cat "$WORK/arguments")"
+if kill -0 "$responder" 2>/dev/null; then ok "its process id is handed back"; else bad "its process id is handed back" "a running process" "$responder"; fi
+stop_haproxy_child "$responder"
+if kill -0 "$responder" 2>/dev/null; then bad "stopping it ends it" "gone" "running"; else ok "stopping it ends it"; fi
+if start_name_responder "$WORK/spec" "$WORK/fails" endpoint responder a.example; then bad "a responder that ends at once is a failure" "non-zero" "0"; else ok "a responder that ends at once is a failure"; fi
+
+echo
 echo "== an all-digit token is classified as an address, as tests must pin =="
 has "1234 is an address, not an exact name (the shell-vs-guard divergence)" "$(classify_connect_host 1234)" "address"
 has "a plain name is exact" "$(classify_connect_host repo.example.org)" "exact"

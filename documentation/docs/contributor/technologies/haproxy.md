@@ -35,20 +35,21 @@ version 2 header naming the destination the command meant. The broker then decid
 
 | The rule names | What the broker does |
 | --- | --- |
-| an exact name | for a connection to the port the rule names, resolves the name itself, through the `phobosdns` resolver, sets the destination to that address, and rejects the connection where the name does not resolve |
+| a name | for a connection to the port the rule names, resolves the name itself, through the `phobosdns` resolver, sets the destination to that address, and rejects the connection where the name does not resolve. The name it resolves is the one the ClientHello presents, which is the rule's name or a subdomain of it |
 | an address or a range | accepts as soon as the destination and the rule's port match; a rule with no port matches every port. On a port a name rule names, a connection that sends nothing first waits out the five-second inspection delay |
 | `*` | the same as an address rule that holds every address |
 
-The exact-name case is the strong one, and it is the reason the network layer refuses such a
+The name case is the strong one, and it is the reason the network layer refuses such a
 rule without `--resolver`: the broker does not trust the header at all there, so a command that
 presents an allowed name while aiming at another address is still sent only to where the name
-resolves. A wildcard name has no row in the table on purpose, because it cannot resolve to one
-address. `classify_connect_host` answers `invalid` for it, and the config generator refuses it
+resolves. A second line matches a subdomain under the same access control list, `-m end` with a
+leading dot, for a name of two labels or more. A name with a star has no row in the table on purpose. `classify_connect_host` answers `invalid` for it, and the config generator refuses it
 before it writes anything.
 
 Each exact name is mapped to a loopback placeholder in `/etc/hosts` first, so the command's own
 name resolution succeeds without a query the guard would refuse. The broker does not consult
-that file: it asks the resolver.
+that file: it asks the resolver. A subdomain has no such line, and the
+[name responder](/contributor/subsystems/network#the-name-responder) answers the lookup instead.
 
 The broker keeps the destination port it was given. It therefore applies a name to a connection
 only when the destination port is the one the rule names. The generator writes one pair of

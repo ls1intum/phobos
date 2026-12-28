@@ -8,9 +8,9 @@
 # whole path runs in a container with no network:
 #   permitted  the needed host keeps its rule, and the build reaches it under the derived policy;
 #   forbidden  the host the build never asked is dropped from the policy, which the record says. Under
-#              the derived policy, with the dropped host made resolvable for the check: on the kept
-#              rule's port the connect reaches only the egress broker, which closes it without an
-#              answer because the ClientHello names the dropped host; on any other port the guard
+#              the derived policy the dropped host does not resolve. Aimed at by an address instead: on
+#              the kept rule's port the connect reaches only the egress broker, which closes it without
+#              an answer because the ClientHello names the dropped host; on any other port the guard
 #              refuses it with EACCES; and a request aiming at the kept host's address while naming the
 #              dropped host gets no answer either;
 #   wrong reason  a build that also needs a host nobody declared aborts with "needs external network:
@@ -35,7 +35,7 @@ SERVER_PORT=8443
 STARTUP_SECONDS=20
 # A port no rule names, for the guard's refusal of the dropped host.
 OTHER_PORT=9443
-# An address the dropped host is made to resolve to for the forbidden check (TEST-NET-1, RFC 5737).
+# The address the forbidden check aims at in place of the dropped host (TEST-NET-1, RFC 5737).
 UNROUTED_ADDRESS=192.0.2.1
 WORK="$(mktemp -d /var/tmp/layer-prune-egress.XXXXXX)" || { echo "cannot create a working directory" >&2; exit 1; }
 OUTPUT="${WORK}/out"
@@ -126,11 +126,14 @@ PY
   else
     bad "under the derived policy the build's request reaches the declared host" "$(asked_under_policy api.example.org | tail -2)"
   fi
-  cp /etc/hosts "${WORK}/hosts.before"
-  printf '%s unused.example.org\n' "${UNROUTED_ADDRESS}" >> /etc/hosts
-  dropped_answer="$(asked_under_policy unused.example.org)"
-  other_port_answer="$(asked_under_policy unused.example.org unused.example.org "${OTHER_PORT}")"
-  cat "${WORK}/hosts.before" > /etc/hosts
+  unresolved_answer="$(asked_under_policy unused.example.org)"
+  if [[ "${unresolved_answer}" == *"Name or service not known"* ]]; then
+    ok "the dropped host does not resolve under the derived policy"
+  else
+    bad "the dropped host does not resolve under the derived policy" "$(tail -3 <<<"${unresolved_answer}")"
+  fi
+  dropped_answer="$(asked_under_policy "${UNROUTED_ADDRESS}" unused.example.org)"
+  other_port_answer="$(asked_under_policy "${UNROUTED_ADDRESS}" unused.example.org "${OTHER_PORT}")"
   if [[ "${dropped_answer}" == *"200 ok"* ]]; then
     bad "on the kept rule's port the egress broker closes a connect to the dropped host unanswered" "it answered"
   elif [[ "${dropped_answer}" == *"unexpected eof"* ]]; then

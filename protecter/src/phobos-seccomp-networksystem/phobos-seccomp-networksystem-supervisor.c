@@ -8,6 +8,7 @@
 #include "phobos-seccomp-networksystem-diagnostics.h"
 #include "phobos-seccomp-networksystem-handoff.h"
 #include "phobos-seccomp-networksystem-held-sockets.h"
+#include "phobos-seccomp-networksystem-name-responder.h"
 #include "phobos-seccomp-networksystem-receive-filter.h"
 #include "phobos-seccomp-networksystem-report.h"
 #include "phobos-seccomp-networksystem-rules.h"
@@ -391,7 +392,8 @@ bool connect_on_behalf(int notify_descriptor, struct seccomp_notif_resp *respons
  * socket, make the connection here and inject it, so the child's connect() returns already
  * connected to the address the check read and a second thread cannot redirect it. For a datagram
  * socket connect() only sets the default peer, which cannot be injected, so the datagram module
- * makes the connect itself on the descriptor it holds for that socket. */
+ * makes the connect itself on the descriptor it holds for that socket. A datagram connect no rule
+ * names is refused, except a name lookup the name responder answers, which goes there instead. */
 static void service_connect(int notify_descriptor, struct seccomp_notif *request,
                             struct seccomp_notif_resp *response) {
     int target_descriptor = (int)request->data.args[CONNECT_ARGUMENT_DESCRIPTOR];
@@ -428,6 +430,10 @@ static void service_connect(int notify_descriptor, struct seccomp_notif *request
     }
     if (!connection_permitted(where.family, where.address, where.port,
                               provenance == FD_TYPE_DGRAM)) {
+        if (provenance == FD_TYPE_DGRAM && is_redirected_lookup(&where)) {
+            service_lookup_connect(notify_descriptor, response, request->id, inode);
+            return;
+        }
         char endpoint[ENDPOINT_TEXT_SIZE];
         format_endpoint(&where, endpoint, sizeof(endpoint));
         log_verbose("refusing connect to a destination the allow-list does not name: %s", endpoint);
@@ -598,6 +604,28 @@ static void service_listen(int notify_descriptor, struct seccomp_notif *request,
     answer(notify_descriptor, response, request->id, 0, 0);
 }
 
+/* setsockopt(fd, level, name, value, length). */
+static constexpr int OPTION_ARGUMENT_DESCRIPTOR = 0;
+static constexpr int OPTION_ARGUMENT_LEVEL = 1;
+static constexpr int OPTION_ARGUMENT_NAME = 2;
+
+/* Whether the call asks for the error queue of a datagram socket in a run with a name responder. The C
+ * library asks for it on every socket it looks a name up with, before it connects it, and gives the
+ * lookup up when the call fails. The option stays refused, since the queue would take a payload past
+ * the receive filter, but the call is answered as done without being made, so nothing is opened: the
+ * lookup goes on, and all that is lost is the queue. */
+static bool asks_for_lookup_error_queue(const struct seccomp_notif *request) {
+    const struct seccomp_data *data = &request->data;
+    if (!name_responder_configured() || data->arch != GUARD_NATIVE_AUDIT_ARCH || data->nr != __NR_setsockopt) {
+        return false;
+    }
+    int level = (int)(uint32_t)data->args[OPTION_ARGUMENT_LEVEL];
+    int name = (int)(uint32_t)data->args[OPTION_ARGUMENT_NAME];
+    bool error_queue = (level == IPPROTO_IP && name == IP_RECVERR) || (level == IPPROTO_IPV6 && name == IPV6_RECVERR);
+    return error_queue
+           && tracked_socket_type(request->pid, (int)data->args[OPTION_ARGUMENT_DESCRIPTOR]) == SOCK_DGRAM;
+}
+
 void service_one(int notify_descriptor, struct seccomp_notif *request,
                  struct seccomp_notif_resp *response, size_t request_size) {
     memset(request, 0, request_size);
@@ -606,6 +634,10 @@ void service_one(int notify_descriptor, struct seccomp_notif *request,
     }
     if (groups_enabled() && is_group_call(&request->data)) {
         answer_group_call(notify_descriptor, request, response);
+        return;
+    }
+    if (asks_for_lookup_error_queue(request)) {
+        answer(notify_descriptor, response, request->id, 0, 0);
         return;
     }
     if (is_filter_refusal(&request->data)) {

@@ -39,8 +39,8 @@ grants exactly the rights the policy names on those paths; every other path is d
 it stays visible by name. Outbound connections are supervised by the connect guard, which
 enforces the `[connect]` allow-list by host and port from outside the process; a `[connect]`
 rule that names a host is enforced by the egress broker (an HAProxy that checks the TLS host
-name), which the network layer starts automatically for such a rule; an exact-name rule is
-refused when no resolver is given. A timeout and resource limits bound the run, and the
+name), which the network layer starts automatically for such a rule and which covers the
+name's subdomains over tcp; a name rule is refused when no resolver is given. A timeout and resource limits bound the run, and the
 container around it supplies `--network none` and the cgroup caps. A supervisor, the connect
 guard when the network layer is on and a report-only one when it is off, prints a
 `Phobos Security Error` line on stderr for each distinct action it can attribute with
