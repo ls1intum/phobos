@@ -678,8 +678,10 @@ ungranted_pid=""
 # An address and a star are held to the port their rule names, like a name. The guard lets a connection
 # to any address through on the port of a name rule, because only the broker can tell the name, so it
 # is the broker that must refuse an address, or any host at all, on a port only another rule names.
-# Under each set of rules the pairs a rule grants are reached and the crossed pair is not.
-"$WORK/upstream" "$SPEAKER_IP" "$SPEAKER_PORT" "$WORK/granted.marker" "220 granted ready" > "$WORK/granted.out" 2>&1 &
+# Under each set of rules the pairs a rule grants are reached and the crossed pair is not. The
+# port is this case's own, since a server just killed above may hold its port a moment longer.
+GRANTED_PORT=39516
+"$WORK/upstream" "$SPEAKER_IP" "$GRANTED_PORT" "$WORK/granted.marker" "220 granted ready" > "$WORK/granted.out" 2>&1 &
 speaker_pid=$!
 "$WORK/upstream" "$SPEAKER_IP" "$UPORT" "$WORK/crossed.marker" > "$WORK/crossed.out" 2>&1 &
 ungranted_pid=$!
@@ -689,7 +691,7 @@ for port_host in "$SPEAKER_IP" "*"; do
   spec_cp="$WORK/spec-cp"
   rm -rf "$spec_cp"
   mkdir -p "$spec_cp"
-  printf '%s %s\nallowed.example %s\n' "$port_host" "$SPEAKER_PORT" "$UPORT" > "$spec_cp/net.rules"
+  printf '%s %s\nallowed.example %s\n' "$port_host" "$GRANTED_PORT" "$UPORT" > "$spec_cp/net.rules"
   cp_endpoint=""
   sf_broker_pid=""
   start_egress_broker "$spec_cp" "$spec_cp/net.rules" "$haproxy_bin" "127.0.0.1:${DNSPORT}" cp_endpoint sf_broker_pid
@@ -706,7 +708,7 @@ for port_host in "$SPEAKER_IP" "*"; do
     bad "a rule for '${port_host}' on one port does not open the port of a name rule to it" "the crossed pair was reached; client=$(cat "$WORK/cp.client.out")"
   fi
   "$WORK/guard" --rules "$spec_cp/net.rules" --broker "$cp_endpoint" -- \
-    "$WORK/reader" "$SPEAKER_IP" "$SPEAKER_PORT" "$BANNER_WAIT_MILLISECONDS" > "$WORK/cp.client.out" 2>&1 || true
+    "$WORK/reader" "$SPEAKER_IP" "$GRANTED_PORT" "$BANNER_WAIT_MILLISECONDS" > "$WORK/cp.client.out" 2>&1 || true
   if grep -q '^BANNER 220 granted ready' "$WORK/cp.client.out"; then
     ok "beside it, '${port_host}' is reached at once on the port its own rule names"
   else
