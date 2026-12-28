@@ -14,8 +14,9 @@
 # some other address is still sent only to where the name resolves. A rule that names an address
 # or "*" is enforced by the destination the header carried, unchanged. A wildcard name has no
 # address to resolve and is refused before any config is written. net.rules
-# holds one "host port" per line, as phobos-policysystem.sh wrote it. The port was already enforced by
-# the guard before the redirect, so the broker decides the host alone.
+# holds one "host port" per line, as phobos-policysystem.sh wrote it. The guard let the
+# connection through because some rule names its port, so the broker checks that the rule that names
+# the host names that port too.
 
 # Classifies one [connect] host into the kinds the broker treats apart: "any" for "*", "invalid"
 # for any other host with a star in it, which is tested before the shortcuts below so that a star
