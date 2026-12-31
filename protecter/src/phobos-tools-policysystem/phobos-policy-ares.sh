@@ -372,6 +372,25 @@ is_ares_ipv6_literal() {
   [[ "$text" != *.* || "$text" =~ ^${before_ipv4}[[:digit:].]+$ ]]
 }
 
+# Refuses the host of a version 2 network entry that is not one Ares takes: "*", an address, or a host
+# name of labels of at most 63 characters, 253 in all before a closing dot. Takes the host's path.
+# Assumes it runs inside a reader that loaded the records, after ares_check_text took the host, and
+# that it is called plainly, so that a refusal ends the run.
+ares_check_connection_host() {
+  local host="${ares_value["$1"]}"
+  local bare="${host%.}"
+  local label='[[:alnum:]]([[:alnum:]-]{0,61}[[:alnum:]])?'
+  local LC_ALL=C
+  if [[ "$host" == "*" ]] || is_ipv4_literal "$host" || is_ares_ipv6_literal "$host"; then
+    return 0
+  fi
+  if [[ "$host" =~ ^${label}(\.${label})*\.?$ && ! "$host" =~ ^([[:digit:]]+\.){3}[[:digit:]]+\.?$ ]] && (( ${#bare} <= 253 )); then
+    return 0
+  fi
+  ares_at "$1"
+  refuse_cfg "$(ares_shown "$1") ${host@Q} is neither localhost, an IPv4 or IPv6 address, '*' nor a host name"
+}
+
 # Refuses an address a listener accepts connections from that is neither an IPv4 or IPv6 address nor
 # one with a prefix length, written as Ares takes it. Takes its path. Assumes it runs inside a reader
 # that loaded the records, and that it is called plainly, so that a refusal ends the run.
@@ -484,7 +503,9 @@ ares_check_resource_entries() {
     ares_check_entry "$entry" "$network_keys"
     ares_check_text "${entry}.onTheHost" no-placeholder
     ares_check_port "${entry}.onThePort" 0
-    if [[ "$ares_version" == "$ARES_POLICY_VERSION_ONE" ]]; then
+    if [[ "$ares_version" == "$ARES_POLICY_VERSION_TWO" ]]; then
+      ares_check_connection_host "${entry}.onTheHost"
+    else
       for key in openConnections sendData receiveData; do
         ares_check_type "${entry}.${key}" bool
       done

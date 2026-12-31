@@ -333,6 +333,11 @@ for case in "onThePort: 80|onThePort: \"80\"|whole number" "onThePort: 80|onTheP
   IFS='|' read -r from to needle <<< "$case"
   refused_saying "$to" "$(version_two | sed "s/${from}/${to}/" | parse_result)" "$needle"
 done
+LABEL="$(printf 'a%.0s' {1..63})"
+granted "a label of 63 characters" "$(version_two | sed "s/\"www.example.com\"/\"${LABEL}.org\"/" | parse_result)" "${LABEL}.org 80,${LABEL}.org 80 udp," "" ""
+for host in "${LABEL}a.org" "${LABEL}.${LABEL}.${LABEL}.${LABEL}" ::1234:192.0.2.1 example..org -a.org a-.org 256.0.0.1 "a b"; do
+  refused_saying "the host '${host}'" "$(version_two | sed "s/\"www.example.com\"/\"${host}\"/" | parse_result)" "neither localhost, an IPv4 or IPv6 address"
+done
 refused_saying "a network entry without its port" "$(version_two | sed '/^        onThePort: 80$/d' | parse_result)" "has no key 'onThePort'"
 for case in ":|must be a list" ": 8080|must be a list" ":\n      - 8080|must be a mapping" ":\n      - exposeOnThePort: 18080|has no key 'listenOnThePort'" \
   ":\n      - listenOnThePort: \"8080\"|whole number" ":\n      - listenOnThePort: 65536|from 0 to 65535" ":\n      - listenOnThePort: null|whole number" \
