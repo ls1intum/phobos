@@ -62,11 +62,24 @@ Add an entry to grant one more file. Phobos reads its path from the project root
 
 That entry becomes `[read]` for `/var/tmp/testing-dir/data/input.txt`, and no other right.
 
+Phobos reads version 2 of the format as well. There a network entry has no flags, and a list of its
+own names the ports the code can wait on:
+
+```yaml title="SecurityPolicy.yaml"
+    regardingNetworkConnections:
+      - onTheHost: "www.example.com"
+        onThePort: 443
+    regardingNetworkListeners:
+      - listenOnThePort: 8080
+```
+
+These become `[connect]` for `www.example.com:443` and `[bind]` for port 8080, each over TCP and UDP.
+
 ## What this still forbids
 
 - every path the base and the entries do not name
 - a right the entry sets to `false`
-- every host, because a network entry that grants nothing becomes nothing
+- every host no network entry grants, and every port no listener entry names
 - a run longer than the tightest `timeout` the file names, where it names one
 
 ## The tempting wrong version
@@ -87,6 +100,6 @@ and the line.
 
 - A path the base already covers is not written, and the summary line counts it. Ares enforces its
   narrower intent inside the Java Virtual Machine (JVM).
-- Phobos does not enforce command, thread or package entries, nor the exemption Ares gives test
-  classes.
+- Phobos does not enforce command, thread or package entries, nor the test behaviour of a version 2
+  file, nor the exemption Ares gives test classes.
 - The full list of keys and refusals is on [the Ares 2 policy file](../ares-2-policy.md).

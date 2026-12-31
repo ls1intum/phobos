@@ -128,8 +128,8 @@ without a port and nothing else. The shipped Gradle and Maven configurations add
 go to `phobos-policy-ares.sh`, every other file goes to `phobos-policy-parse.sh`, and each
 reader refuses the other's format.
 
-The importer reads the document through `read_yaml_subset` and checks it against version 1 of the
-schema (`ares_check_schema`). It selects the programming language configuration that the policy
+The importer reads the document through `read_yaml_subset` and checks it against the schema of the
+version it names, 1 or 2 (`ares_check_schema`). It selects the programming language configuration that the policy
 names (`ares_select_language_configuration`) and refuses a name with no file. It then maps the
 policy to the parsed state a configuration gives. [The Ares 2 policy file](/user/ares-2-policy)
 describes the mapping, the refusals and the summary line for users.
