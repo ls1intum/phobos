@@ -79,7 +79,7 @@ These become `[connect]` for `www.example.com:443` and `[bind]` for port 8080, e
 
 - every path the base and the entries do not name
 - a right the entry sets to `false`
-- every host no network entry grants, and every port no listener entry names
+- every host and every port to wait on that neither the base nor an entry grants
 - a run longer than the tightest `timeout` the file names, where it names one
 
 ## The tempting wrong version

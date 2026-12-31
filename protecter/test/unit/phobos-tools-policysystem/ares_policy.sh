@@ -346,8 +346,11 @@ for case in "exposeOnThePort: 18080|exposeOnThePort: 1023|from 1024 to 65535" "e
   IFS='|' read -r from to needle <<< "$case"
   refused_saying "an exposed listener with '${to:-one key left out}'" "$(version_two "$(sed "s/${from}/${to}/" <<< "$EXPOSED")" | parse_result)" "$needle"
 done
-for source in localhost example.org '*' 192.0.2.0/33 192.0.2.0/ 192.0.2.0/024 192.0.2.0/24/8 192.0.2 256.0.0.1 010.0.0.1 2001:db8::/129 2001:db8:::1 '192.0.2.1, 192.0.2.2' 'fe80::1%eth0'; do
+for source in localhost example.org '*' 192.0.2.0/33 192.0.2.0/ 192.0.2.0/024 192.0.2.0/24/8 192.0.2 256.0.0.1 010.0.0.1 2001:db8::/129 2001:db8:::1 '192.0.2.1, 192.0.2.2' 'fe80::1%eth0' ::1234:192.0.2.1 2001:db8::1:192.0.2.1; do
   refused_saying "connections from '${source}'" "$(version_two "${EXPOSED/198.51.100.0\/24/$source}" | parse_result)" "neither an IPv4 or IPv6 address nor a range"
+done
+for source in 0.0.0.0/0 ::/0 192.0.2.0/32 ::1/128 ::ffff:192.0.2.0/120 64:ff9b::192.0.2.1 2001:DB8:0:0:0:0:192.0.2.1; do
+  granted "connections from '${source}'" "$(version_two "${EXPOSED/198.51.100.0\/24/$source}" | parse_result)" "$WEB" "* 8080,* 8080 udp," "18080 8080 ${source},"
 done
 refused_saying "a number for an address" "$(version_two "${EXPOSED/\"198.51.100.0\/24\"/7}" | parse_result)" "must be text"
 refused_saying "a port another entry listens on, exposed" "$(version_two "${EXPOSED}\n      - listenOnThePort: 18080" | parse_result)" "exposeOnThePort 18080 is also a listenOnThePort"

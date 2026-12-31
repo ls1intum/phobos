@@ -363,6 +363,15 @@ ares_check_port() {
   fi
 }
 
+# Whether the text is an IPv6 address Ares takes: Ares knows fewer places for a closing IPv4 address than
+# is_ipv6_literal does. Assumes it runs where is_ipv6_literal is defined.
+is_ares_ipv6_literal() {
+  local text="$1"
+  local before_ipv4='(::(ffff(:0{1,4})?:)?|([[:xdigit:]]{1,4}:){1,4}:|([[:xdigit:]]{1,4}:){6})'
+  is_ipv6_literal "$text" || return 1
+  [[ "$text" != *.* || "$text" =~ ^${before_ipv4}[[:digit:].]+$ ]]
+}
+
 # Refuses an address a listener accepts connections from that is neither an IPv4 or IPv6 address nor
 # one with a prefix length, written as Ares takes it. Takes its path. Assumes it runs inside a reader
 # that loaded the records, and that it is called plainly, so that a refusal ends the run.
@@ -377,7 +386,7 @@ ares_check_source() {
   address="${source%%/*}"
   [[ "$source" != */* ]] || prefix="${source#*/}"
   ! is_ipv4_literal "$address" || longest=32
-  if { is_ipv4_literal "$address" || is_ipv6_literal "$address"; } && [[ "$prefix" =~ ^(0|[123456789][0123456789]{0,2})$ ]] && (( prefix <= longest )); then
+  if { is_ipv4_literal "$address" || is_ares_ipv6_literal "$address"; } && [[ "$prefix" =~ ^(0|[123456789][0123456789]{0,2})$ ]] && (( prefix <= longest )); then
     return 0
   fi
   ares_at "$path"

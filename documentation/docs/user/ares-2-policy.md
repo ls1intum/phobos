@@ -72,8 +72,9 @@ version. Version 2 differs in three ways.
 
 - A network entry has only `onTheHost` and `onThePort`. The entry itself is the permission, so the
   three flags are gone.
-- `regardingNetworkListeners` names the ports the code can wait on. You can leave the list out,
-  and then the code waits on none.
+- `regardingNetworkListeners` names the ports the code can wait on. You can leave the list out, and
+  then the file adds no such port to those the base grants. The Gradle base lets the code wait on
+  a TCP port the system picks.
 - `theFollowingTestBehaviorIsConfigured` can be filled in. Phobos checks its keys and the type of
   each value, enforces none of it, and says so in the summary line. Ares checks what a date or a
   duration means.
@@ -90,7 +91,7 @@ version. Version 2 differs in three ways.
 ```
 
 The code can wait on port 8080. Other machines from `192.0.2.0/24` reach it over TCP through port
-18080, and leaving out the last two keys keeps them all out.
+18080. Without the last two keys this entry lets no other machine in.
 
 ## Where a path starts
 

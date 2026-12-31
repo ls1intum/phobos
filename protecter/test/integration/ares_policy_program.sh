@@ -208,9 +208,13 @@ fi
 printf '[bind]\nallow 18080\n' > "$WORK/takes-exposed.cfg"
 run_policy --config "$WORK/meaning-two.yaml" --config "$WORK/takes-exposed.cfg"
 if [[ "$STATUS" == "$PHB_EPOLICY" && "$ERR" == *"18080"* ]]; then ok "a .cfg that lets the code bind the port the policy exposes is refused"; else bad "a .cfg that lets the code bind the port the policy exposes is refused" "status ${PHB_EPOLICY}" "${STATUS}: ${ERR}"; fi
-sed 's/PolicyVersion: 2$/PolicyVersion: 1/' "$WORK/meaning-two.yaml" > "$WORK/listeners-one.yaml"
+sed 's/^    regardingCommandExecutions: .*/    regardingNetworkListeners:\n      - listenOnThePort: 8080\n&/' "$WORK/meaning.yaml" > "$WORK/listeners-one.yaml"
 run_policy --config "$WORK/listeners-one.yaml"
-if [[ "$STATUS" == "$PHB_EPOLICY" && ! -e "$SPEC/bind.rules" ]]; then ok "the same file as version 1 is refused, and no [bind] row is written"; else bad "the same file as version 1 is refused, and no [bind] row is written" "status ${PHB_EPOLICY}" "${STATUS}: ${ERR}"; fi
+if [[ "$STATUS" == "$PHB_EPOLICY" && "$ERR" == *"unknown key 'regardingNetworkListeners'"* && "$ERR" == *"listeners-one.yaml', line "* && ! -e "$SPEC/bind.rules" ]]; then
+  ok "a listener in a version 1 policy is refused at its line, and no [bind] row is written"
+else
+  bad "a listener in a version 1 policy is refused at its line, and no [bind] row is written" "status ${PHB_EPOLICY}" "${STATUS}: ${ERR}"
+fi
 
 echo
 echo "== base selection =="
