@@ -182,6 +182,36 @@ else
     "both built, holding the grant, and no difference" "statuses ${ares_status} and ${cfg_status}: ${difference}"
 fi
 
+# Turns the version 1 policy on standard input into version 2: without the flags, and with a listener on 8080 that other
+# machines reach through 18080, one on a port the system picks, and a test behaviour.
+to_version_two() {
+  sed -e '/^        openConnections: /d; /^        sendData: /d; /^        receiveData: /d; s/PolicyVersion: 1$/PolicyVersion: 2/' \
+    -e 's/^  theFollowingClassesAreTestClasses: .*/&\n  theFollowingTestBehaviorIsConfigured:\n    regardingTheOutputOfTheTestCases:\n      theOutputIsMirrored: true/' \
+    -e 's/^    regardingCommandExecutions: .*/    regardingNetworkListeners:\n      - listenOnThePort: 8080\n        exposeOnThePort: 18080\n        acceptConnectionsFrom:\n          - "192.0.2.0\/24"\n          - "2001:db8::1"\n      - listenOnThePort: 0\n&/'
+}
+policy "$OUTSIDE/data.txt" "read overwrite" "" 5000 example.org 0 | to_version_two > "$WORK/meaning-two.yaml"
+printf '[read]\n%s\n[write]\n%s\n[connect]\nallow localhost udp\nallow example.org\nallow example.org udp\n[bind]\nallow 8080\nallow 8080 udp\nallow 0\nallow 0 udp\n[accept]\nexpose 18080 to 8080 from 192.0.2.0/24, 2001:db8::1\n[limits]\ntimeout=5.000\n' \
+  "$OUTSIDE/data.txt" "$OUTSIDE/data.txt" > "$WORK/meaning-two.cfg"
+ares_spec="$(fresh_spec)"
+bash "$CORE_E/phobos-policysystem.sh" --spec-dir "$ares_spec" --tail-flags-file "$WORK/tail.flags" --config "$WORK/meaning-two.yaml" 2>/dev/null
+ares_status=$?
+cfg_spec="$(fresh_spec)"
+bash "$CORE_E/phobos-policysystem.sh" --spec-dir "$cfg_spec" --tail-flags-file "$WORK/tail.flags" --config "$WORK/meaning-two.cfg" 2>/dev/null
+cfg_status=$?
+difference="$(diff -r -x scratch "$ares_spec" "$cfg_spec" 2>&1)"
+if (( ares_status == 0 && cfg_status == 0 )) && grep -qxF "example.org * udp" "$ares_spec/net.rules" && grep -qxF "* 8080 udp" "$ares_spec/bind.rules" \
+  && grep -qxF "18080 8080 2001:db8::1" "$ares_spec/accept.rules" && [[ -z "$difference" ]]; then
+  ok "so does a version 2 policy, whose listeners are the .cfg's [bind] and [accept] rows"
+else
+  bad "so does a version 2 policy, whose listeners are the .cfg's [bind] and [accept] rows" "both built, holding the grants, and no difference" "statuses ${ares_status} and ${cfg_status}: ${difference}"
+fi
+printf '[bind]\nallow 18080\n' > "$WORK/takes-exposed.cfg"
+run_policy --config "$WORK/meaning-two.yaml" --config "$WORK/takes-exposed.cfg"
+if [[ "$STATUS" == "$PHB_EPOLICY" && "$ERR" == *"18080"* ]]; then ok "a .cfg that lets the code bind the port the policy exposes is refused"; else bad "a .cfg that lets the code bind the port the policy exposes is refused" "status ${PHB_EPOLICY}" "${STATUS}: ${ERR}"; fi
+sed 's/PolicyVersion: 2$/PolicyVersion: 1/' "$WORK/meaning-two.yaml" > "$WORK/listeners-one.yaml"
+run_policy --config "$WORK/listeners-one.yaml"
+if [[ "$STATUS" == "$PHB_EPOLICY" && ! -e "$SPEC/bind.rules" ]]; then ok "the same file as version 1 is refused, and no [bind] row is written"; else bad "the same file as version 1 is refused, and no [bind] row is written" "status ${PHB_EPOLICY}" "${STATUS}: ${ERR}"; fi
+
 echo
 echo "== base selection =="
 printf '[read]\n%s\n' "$OUTSIDE" > "$WORK/plain.cfg"

@@ -182,20 +182,27 @@ PM_ARES_CONFIGURATION="JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ"
 
 # Writes an Ares 2 policy to a named file under cfg/ and prints its path. Takes the name, then one argument per entry:
 # "fs PATH RIGHTS", RIGHTS a word of the letters r (read), w (overwrite), c (create), x (execute) and d (delete), or "-"
-# for none; "net HOST PORT", which grants all three network flags; "timeout MILLISECONDS". A list with no entry is empty.
+# for none; "net HOST PORT", which grants all three network flags; "timeout MILLISECONDS"; "listen PORT [EXPOSED SOURCE]",
+# which makes the policy one of version 2, whose net entries have no flag. A list with no entry is empty.
 ares_cfg() {
   local path="$PM/cfg/$1.yaml"
   local entry
   local -a fields=()
   local fs=""
   local net=""
+  local listeners=""
   local timeouts=""
+  local version=1
   local letter
   local key
   shift
+  [[ " $* " != *" listen "* ]] || version=2
   for entry in "$@"; do
     read -ra fields <<< "$entry"
     case "${fields[0]}" in
+      listen)
+        listeners+="      - listenOnThePort: ${fields[1]}\n"
+        if (( ${#fields[@]} > 2 )); then listeners+="        exposeOnThePort: ${fields[2]}\n        acceptConnectionsFrom:\n          - \"${fields[3]}\"\n"; fi ;;
       fs)
         fs+="      - onThisPathAndAllPathsBelow: \"${fields[1]}\"\n"
         for key in r:readAllFiles w:overwriteAllFiles c:createAllFiles x:executeAllFiles d:deleteAllFiles; do
@@ -204,7 +211,7 @@ ares_cfg() {
         done ;;
       net)
         net+="      - onTheHost: \"${fields[1]}\"\n        onThePort: ${fields[2]}\n"
-        net+="        openConnections: true\n        sendData: true\n        receiveData: true\n" ;;
+        if (( version == 1 )); then net+="        openConnections: true\n        sendData: true\n        receiveData: true\n"; fi ;;
       timeout)
         timeouts+="      - timeout: ${fields[1]}\n" ;;
       *)
@@ -213,11 +220,12 @@ ares_cfg() {
     esac
   done
   {
-    printf 'thisPolicyFileCompliesToThePolicyVersion: 1\nregardingTheSupervisedCode:\n'
+    printf 'thisPolicyFileCompliesToThePolicyVersion: %s\nregardingTheSupervisedCode:\n' "$version"
     printf '  theFollowingProgrammingLanguageConfigurationIsUsed: %s\n' "$PM_ARES_CONFIGURATION"
     printf '  theFollowingClassesAreTestClasses: []\n  theFollowingResourceAccessesArePermitted:\n'
     if [[ -n "$fs" ]]; then printf '    regardingFileSystemInteractions:\n%b' "$fs"; else printf '    regardingFileSystemInteractions: []\n'; fi
     if [[ -n "$net" ]]; then printf '    regardingNetworkConnections:\n%b' "$net"; else printf '    regardingNetworkConnections: []\n'; fi
+    if [[ -n "$listeners" ]]; then printf '    regardingNetworkListeners:\n%b' "$listeners"; fi
     printf '    regardingCommandExecutions: []\n    regardingThreadCreations: []\n    regardingPackageImports: []\n'
     if [[ -n "$timeouts" ]]; then printf '    regardingTimeouts:\n%b' "$timeouts"; else printf '    regardingTimeouts: []\n'; fi
   } > "$path"

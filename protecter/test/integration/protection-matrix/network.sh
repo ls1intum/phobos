@@ -243,6 +243,14 @@ for target in "192.0.2.1 ${UDP_PORT}" "10.0.0.1 $((UDP_PORT + 1))"; do
     bad "a datagram to ${address}:${port} is refused by the sandbox" "guarded: ${guarded_run}; network layer off: $(pm_describe)"
   fi
 done
+# A version 2 policy: its entry has no flag, and a listener entry is a TCP and a UDP [bind] row.
+a_listen="$(ares_cfg ares_listen "net 127.0.0.1 $PORT_A" "listen $BIND_PORT")"
+allow_case "an entry of a version 2 policy, which has no flag, connects to its port" "$a_listen" connect -- "$P" tcp 127.0.0.1 "$PORT_A"
+deny_case "and not to another port" net "$a_listen" connect "$DENIED_ERRNOS" -- "$P" tcp 127.0.0.1 "$PORT_B"
+allow_case "an imported listener lets its TCP port be bound" "$a_listen" bind_tcp -- "$P" bind 127.0.0.1 "$BIND_PORT" tcp
+allow_case "and its UDP port" "$a_listen" bind_udp -- "$P" bind 127.0.0.1 "$BIND_PORT" udp
+deny_case "and not another TCP port" net "$a_listen" bind_tcp "$DENIED_ERRNOS" -- "$P" bind 127.0.0.1 "$BIND_OTHER" tcp
+deny_case "an imported policy without a listener lets no TCP port be bound" net "$a_net" bind_tcp "$DENIED_ERRNOS" -- "$P" bind 127.0.0.1 "$BIND_PORT" tcp
 
 echo
 echo "== UDP: the destination cannot be swapped between the check and the send =="

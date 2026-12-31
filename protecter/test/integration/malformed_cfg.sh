@@ -268,6 +268,8 @@ yaml_text() {
   printf '%s' "$file"
 }
 accepted "a well-formed Ares 2 policy" "$(yaml_text "$ARES_POLICY")"
+accepted "and one of version 2" "$(yaml_text "${ARES_POLICY/Version: 1/Version: 2}")"
+refused "an Ares 2 policy of a version Phobos does not read" "$(yaml_text "${ARES_POLICY/Version: 1/Version: 3}")" "exactly 1 or 2" "line 1"
 refused "an Ares 2 policy that names nothing" "${WORK}/missing.yaml" "does not exist" "missing.yaml"
 if (( $(id -u) == 0 )); then
   skip "an Ares 2 policy this user may not read" "running as root, which reads every file"
