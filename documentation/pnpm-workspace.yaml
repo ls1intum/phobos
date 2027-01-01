@@ -13,6 +13,19 @@ overrides:
   serialize-javascript: '7.1.7'
   # GHSA-w5hq-g745-h8pq
   uuid: '14.0.3'
+  # GHSA-2xp8-p559-r942, GHSA-4x64-245j-54h4 and GHSA-9j36-46c5-8qff. cheerio-select,
+  # css-select 4 and 5, and svgo 3 ask for css-what 6.
+  css-what: '8.1.0'
+  # GHSA-wp8c-jm64-5g84. cheerio 1 asks for parse5 7. hast-util-raw must stay at 9.2 or newer
+  # in the lockfile, which asks for parse5 8: under it, 9.1.0 fails on raw HTML in a page or
+  # loses text from it.
+  parse5: '8.1.1'
+  # GHSA-5gmw-xhrv-c9v3 and GHSA-85c8-ppgw-ccpr (both remote code execution through prototype
+  # pollution). @docusaurus/core asks for tinypool 1.
+  tinypool: '2.2.0'
+  # GHSA-v36f-rjg3-3v46 (message corruption and a crash) and seven denial-of-service advisories
+  # fixed by 0.8.3. sockjs asks for websocket-driver 0.7.
+  websocket-driver: '0.8.3'
 
 # Build scripts are blocked by default in pnpm 11 and later as a supply-chain safeguard. These
 # three are native or code-generating steps the Docusaurus build needs: @swc/core and esbuild
