@@ -13,7 +13,7 @@ what it left to Ares.
 :::
 
 A `--config` file whose name ends in `.yaml` or `.yml` is read as an
-[Ares 2](https://github.com/ls1intum/Ares2) security policy, version 1. Every other `--config`
+[Ares 2](https://github.com/ls1intum/Ares2) security policy, version 1 or 2. Every other `--config`
 file is read as a Phobos policy. Each reader refuses the other's format, so a misnamed file ends
 the run with `PHB-EPOLICY` and nothing misreads it.
 
@@ -58,9 +58,40 @@ same configuration.
 | `executeAllFiles` | [`[execute]`](policy-reference/execute.md) |
 | `deleteAllFiles` | [`[delete]`](policy-reference/delete.md) |
 | `createAllFiles` with `deleteAllFiles` | [`[restructure]`](policy-reference/restructure.md) as well, since Ares lets such an entry move files |
-| a network entry with all three flags true | a [`[connect]`](policy-reference/connect.md) rule for TCP, and the same rule for UDP. `onThePort: 0` means every port of loopback. |
-| a network entry with all three flags false | nothing |
+| version 1: a network entry with all three flags true | a [`[connect]`](policy-reference/connect.md) rule for TCP, and the same rule for UDP. `onThePort: 0` means every port of loopback. |
+| version 1: a network entry with all three flags false | nothing |
+| version 2: a network entry | a [`[connect]`](policy-reference/connect.md) rule for TCP, and the same rule for UDP. `onThePort: 0` means every port of the host. |
+| version 2: `listenOnThePort` | a [`[bind]`](policy-reference/bind.md) rule for TCP, and the same rule for UDP. `0` means a port the system picks. |
+| version 2: `exposeOnThePort` with `acceptConnectionsFrom` | an [`[accept]`](policy-reference/accept.md) rule, for TCP only |
 | the tightest `timeout` | [`[limits]`](policy-reference/limits.md) `timeout`, converted from milliseconds exactly and never rounded |
+
+## Version 1 and version 2
+
+Phobos reads the network part by the version the file names, and refuses the keys of the other
+version. Version 2 differs in three ways.
+
+- A network entry has only `onTheHost` and `onThePort`. The entry itself is the permission, so the
+  three flags are gone.
+- `regardingNetworkListeners` names the ports the code can wait on. You can leave the list out, and
+  then the file adds no such port to those the base grants. The Gradle base lets the code wait on
+  a TCP port the system picks.
+- `theFollowingTestBehaviorIsConfigured` can be filled in. Phobos checks its keys and the type of
+  each value, enforces none of it, and says so in the summary line. Ares checks what a date or a
+  duration means.
+
+```yaml title="SecurityPolicy.yaml"
+    regardingNetworkConnections:
+      - onTheHost: "www.example.com"
+        onThePort: 443
+    regardingNetworkListeners:
+      - listenOnThePort: 8080
+        exposeOnThePort: 18080
+        acceptConnectionsFrom:
+          - "192.0.2.0/24"
+```
+
+The code can wait on port 8080. Other machines from `192.0.2.0/24` reach it over TCP through port
+18080. Without the last two keys this entry lets no other machine in.
 
 ## Where a path starts
 
@@ -85,12 +116,19 @@ Each refusal names the file and the line.
   sits at the project root, and a link it commits there steers the grant to a place the policy
   never named. Write the real path instead. A link that leads away from the root, such as `/bin`
   to `/usr/bin`, stays allowed.
-- a network entry that grants only some of its three flags
+- in version 1, a network entry that grants only some of its three flags
+- in version 1, a host other than loopback with port 0
 - a host name that ends in a dot
-- a host other than loopback with port 0
+- an `exposeOnThePort` below 1024, one that equals any `listenOnThePort`, one that stands before two
+  different ports, and one beside `listenOnThePort: 0`
+- `exposeOnThePort` without an address in `acceptConnectionsFrom`, or addresses without
+  `exposeOnThePort`
+- an `acceptConnectionsFrom` value that is not an IPv4 or IPv6 address or a range of them
 - a timeout of 0
-- any version but 1
-- any key the schema does not have
+- `basedOnTheFollowingPresets` and `extendsThePolicyFile`, since Phobos reads only the file you give
+  it. Write what the other policy permits into this file.
+- any version but 1 and 2, a quoted one included
+- any key the version's schema does not have
 
 ## Phobos adds, Ares narrows
 
@@ -100,8 +138,8 @@ summary line counts it. Ares enforces the narrower intent of such an entry, "thi
 nothing else", inside the JVM, and Phobos does not.
 
 Each imported file gets one summary line on standard error. It names what Phobos does not
-enforce: command entries, thread entries, package entries and the exemption Ares gives test
-classes.
+enforce: command entries, thread entries, package entries, the test behaviour of a version 2 file
+and the exemption Ares gives test classes.
 
 ## Two things that surprise
 

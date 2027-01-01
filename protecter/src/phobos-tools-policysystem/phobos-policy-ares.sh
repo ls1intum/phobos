@@ -6,14 +6,14 @@
 # and is what every caller sources. It sets no shell option and sources nothing, so that sourcing
 # the aggregate twice keeps doing exactly what it did before the split.
 #
-# The policy is read with read_yaml_subset and checked against the Ares 2 schema, version 1. The
+# The policy is read with read_yaml_subset and checked against the Ares 2 schema, version 1 or 2. The
 # file system, network and timeout domains are mapped onto the internals a cfg line goes through,
 # so every translated value meets the refusals a hand-written line meets; every element that would
 # widen or narrow the sandbox without saying so is refused with the file and the line, and every
 # element Phobos has no equivalent for is named in the one summary line each file gets. Nothing
 # here knows a programming language: the base policies and the placeholders come from the
-# programming language configuration the policy names. The schema is the one of Ares 2 at commit
-# 18062fca42a5e337ec63b30655497c4071f765f8 (ls1intum/Ares2, 2026-10-05).
+# programming language configuration the policy names. The schema is the one of Ares 2 2.3.0, at commit
+# 39d480749bcf9dd3223cb1053186fc7617b71e04 (ls1intum/Ares2).
 # PARSE_LOCATION and the PARSED_* results are set here and read by refuse_cfg and by
 # phobos-policysystem.sh, never in this file, so SC2034 would fire on them by design.
 # shellcheck disable=SC2034
@@ -23,22 +23,51 @@ ARES_SUPERVISED=".regardingTheSupervisedCode"
 ARES_ACCESSES=".regardingTheSupervisedCode.theFollowingResourceAccessesArePermitted"
 # The keys each mapping of the schema has, and those of them it requires.
 ARES_ROOT_KEYS="thisPolicyFileCompliesToThePolicyVersion regardingTheSupervisedCode"
+# The keys with which a policy builds on others. Phobos does not read those, so it refuses the keys.
+ARES_COMPOSITION_KEYS="basedOnTheFollowingPresets extendsThePolicyFile"
 ARES_SUPERVISED_KEYS="theFollowingProgrammingLanguageConfigurationIsUsed theSupervisedCodeUsesTheFollowingPackage theMainClassInsideThisPackageIs theFollowingClassesAreTestClasses theFollowingTestBehaviorIsConfigured theFollowingResourceAccessesArePermitted"
 ARES_SUPERVISED_REQUIRED="theFollowingProgrammingLanguageConfigurationIsUsed theFollowingClassesAreTestClasses theFollowingResourceAccessesArePermitted"
 ARES_ACCESS_KEYS="regardingFileSystemInteractions regardingNetworkConnections regardingCommandExecutions regardingThreadCreations regardingPackageImports regardingTimeouts"
+# The list of ports to wait on, which only version 2 has and which may be left out.
+ARES_LISTENERS_KEY="regardingNetworkListeners"
 ARES_FILE_KEYS="onThisPathAndAllPathsBelow readAllFiles overwriteAllFiles createAllFiles executeAllFiles deleteAllFiles"
 ARES_NETWORK_KEYS="onTheHost onThePort openConnections sendData receiveData"
+# A network entry of version 2, which is the grant itself and so has no flag.
+ARES_CONNECTION_KEYS="onTheHost onThePort"
+ARES_LISTENER_KEYS="listenOnThePort exposeOnThePort acceptConnectionsFrom"
+ARES_LISTENER_REQUIRED="listenOnThePort"
 ARES_COMMAND_KEYS="executeTheCommand withTheseArguments"
 ARES_THREAD_KEYS="createTheFollowingNumberOfThreads ofThisClass"
 ARES_PACKAGE_KEYS="importTheFollowingPackage"
 ARES_TIMEOUT_KEYS="timeout"
-# The one policy version Phobos reads.
-ARES_POLICY_VERSION="1"
+# The test behaviour version 2 may configure, one field per line: its category, its name, what it
+# holds, and whether the category requires it. "message" is text that may be empty, "texts" a list of text.
+ARES_BEHAVIOUR_FIELDS="regardingTheStrictTimeoutForTheTestCases theStrictTimeoutIs text required
+regardingTheStrictTimeoutForTheTestCases theGracePeriodIs text optional
+regardingTheOutputOfTheTestCases theOutputIsMirrored bool optional
+regardingTheOutputOfTheTestCases theMaximumNumberOfOutputCharactersIs int optional
+regardingTheOutputOfTheTestCases theInputAndOutputAreManagedBy text optional
+regardingTheOutputOfTheTestCases theCustomInputAndOutputManagerIs text optional
+regardingTheFailureFeedbackForTheTestCases onlyPrivilegedExceptionsAreReported bool optional
+regardingTheFailureFeedbackForTheTestCases theFailureMessageForOtherExceptionsIs message optional
+regardingTheFailureFeedbackForTheTestCases theSecurityViolationFeedbackLevelIs text optional
+regardingTheVisibilityAndScheduleOfTheTestCases theDeadlineIs text required
+regardingTheVisibilityAndScheduleOfTheTestCases theDeadlineIsExtendedBy text optional
+regardingTheVisibilityAndScheduleOfTheTestCases theHiddenTestsAreRunBefore text optional
+regardingTheVisibilityAndScheduleOfTheTestCases testsNotListedHereAreHidden bool required
+regardingTheVisibilityAndScheduleOfTheTestCases theFollowingTestsAreHidden texts optional
+regardingTheVisibilityAndScheduleOfTheTestCases theFollowingTestsArePublic texts optional"
+# The policy versions Phobos reads. Version 2 split the network rules into connections and listeners
+# and brought the test behaviour.
+ARES_POLICY_VERSION_ONE="1"
+ARES_POLICY_VERSION_TWO="2"
 # A programming language configuration's name, as Ares 2 writes one.
 ARES_CONFIGURATION_PATTERN='^[ABCDEFGHIJKLMNOPQRSTUVWXYZ][ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_]*$'
 # The largest port, and the most digits it has.
 ARES_LARGEST_PORT=65535
 ARES_PORT_DIGITS=5
+# The smallest port that can be exposed, since the inbound filter may not bind a lower one.
+ARES_SMALLEST_EXPOSED_PORT=1024
 # What opens a placeholder in a value. The single quotes keep it from being expanded here.
 # shellcheck disable=SC2016
 ARES_PLACEHOLDER_OPEN='${'
@@ -117,8 +146,9 @@ ares_at() {
 
 # Refuses a mapping that holds a key its place in the schema does not have, or lacks one it
 # requires, as Ares refuses both. Takes the mapping's path, its keys and its required keys, each a
-# space-separated list. Assumes it runs inside a reader that loaded the records, and that it is
-# called plainly, so that a refusal ends the run.
+# space-separated list. Assumes it runs inside a reader that loaded the records and set
+# ares_version, empty when the policy names none, and that it is called plainly, so that a refusal
+# ends the run.
 ares_check_keys() {
   local map="$1"
   local allowed=" $2 "
@@ -129,7 +159,7 @@ ares_check_keys() {
   for key in ${ares_keys["$map"]:-}; do
     if [[ "$allowed" != *" ${key} "* ]]; then
       ares_at "$(ares_child "$map" "$key")"
-      refuse_cfg "unknown key ${key@Q} in $(ares_shown "$map"); Ares 2 policy version ${ARES_POLICY_VERSION} has ${known} here"
+      refuse_cfg "unknown key ${key@Q} in $(ares_shown "$map"); Ares 2${ares_version:+ policy version ${ares_version}} has ${known} here"
     fi
   done
   for key in $required; do
@@ -182,21 +212,44 @@ ares_check_text() {
   fi
 }
 
-# Refuses a top level that is not a version 1 policy with a mapping of the supervised code, and a
-# configuration name of another shape. Assumes it runs inside a reader that loaded the records, and
-# that it is called plainly, so that a refusal ends the run.
-ares_check_root() {
+# Sets ares_version to the version the policy names, or to nothing when it names none, and refuses
+# every version but the two Phobos reads. Assumes it runs inside a reader that loaded the records,
+# and that it is called plainly, so that a refusal ends the run.
+ares_read_version() {
   local version=".thisPolicyFileCompliesToThePolicyVersion"
+  ares_version="${ares_value["$version"]:-}"
+  [[ -n "${ares_type["$version"]:-}" ]] || return 0
+  if [[ "${ares_type["$version"]}" != "int" ]] || [[ "$ares_version" != "$ARES_POLICY_VERSION_ONE" && "$ares_version" != "$ARES_POLICY_VERSION_TWO" ]]; then
+    ares_at "$version"
+    refuse_cfg "thisPolicyFileCompliesToThePolicyVersion must be exactly ${ARES_POLICY_VERSION_ONE} or ${ARES_POLICY_VERSION_TWO}, the Ares 2 policy versions Phobos reads"
+  fi
+}
+
+# Refuses a policy that builds on a preset or on a parent file, in either version, an empty list of
+# presets included. Phobos reads only the file it is given, so it would hold the run to less than Ares
+# permits. Assumes it runs inside a reader that loaded the records, and that it is called plainly, so
+# that a refusal ends the run.
+ares_refuse_composition() {
+  local key
+  for key in $ARES_COMPOSITION_KEYS; do
+    [[ -n "${ares_type[".${key}"]:-}" ]] || continue
+    ares_at ".${key}"
+    refuse_cfg "${key} builds this policy on another one, and Phobos reads only the file it is given; remove the key and write what the other policy permits into this file"
+  done
+}
+
+# Refuses a top level that is not a version 1 or 2 policy with a mapping of the supervised code, and a
+# configuration name of another shape. Sets ares_version. Assumes it runs inside a reader that loaded
+# the records, and that it is called plainly, so that a refusal ends the run.
+ares_check_root() {
   local configuration="${ARES_SUPERVISED}.theFollowingProgrammingLanguageConfigurationIsUsed"
   if [[ "${ares_type["."]:-}" != "map" ]]; then
     ares_at "."
     refuse_cfg "an Ares 2 policy is a mapping at its top level"
   fi
+  ares_read_version
+  ares_refuse_composition
   ares_check_keys "." "$ARES_ROOT_KEYS" "$ARES_ROOT_KEYS"
-  if [[ "${ares_type["$version"]}" != "int" || "${ares_value["$version"]}" != "$ARES_POLICY_VERSION" ]]; then
-    ares_at "$version"
-    refuse_cfg "thisPolicyFileCompliesToThePolicyVersion must be exactly ${ARES_POLICY_VERSION}, the one Ares 2 policy version Phobos reads"
-  fi
   ares_check_type "$ARES_SUPERVISED" map
   ares_check_keys "$ARES_SUPERVISED" "$ARES_SUPERVISED_KEYS" "$ARES_SUPERVISED_REQUIRED"
   ares_check_type "$configuration" str
@@ -206,34 +259,85 @@ ares_check_root() {
   fi
 }
 
+# Refuses a list that is not one, and an item of it that is not text or is empty. Takes the list's path
+# and, optionally, "no-placeholder", which ares_check_text explains. Assumes it runs inside a reader
+# that loaded the records, and that it is called plainly, so that a refusal ends the run.
+ares_check_texts() {
+  local list="$1"
+  local index
+  ares_check_type "$list" seq
+  for (( index = 0; index < ares_count["$list"]; index++ )); do
+    ares_check_text "${list}[${index}]" "${2:-}"
+  done
+}
+
+# Refuses a field of the test behaviour that does not hold what its line in ARES_BEHAVIOUR_FIELDS
+# says. Takes the field's path and that word. Whether a date, a duration or a name means something is
+# left to Ares, since Phobos grants nothing for it. Assumes it runs inside a reader that loaded the
+# records, and that it is called plainly, so that a refusal ends the run.
+ares_check_behaviour_field() {
+  case "$2" in
+    text) ares_check_text "$1" ;;
+    texts) ares_check_texts "$1" ;;
+    message) ares_check_type "$1" str ;;
+    *) ares_check_type "$1" "$2" ;;
+  esac
+}
+
+# Refuses a test behaviour that is not a mapping, one that is not empty in version 1, and in version 2
+# a category or a field the schema does not have, a category without a field it requires, and a field
+# of another type. An absent one is fine. Takes its path. Assumes it runs inside a reader that loaded
+# the records and set ares_version, and that it is called plainly, so that a refusal ends the run.
+ares_check_test_behaviour() {
+  local behaviour="$1"
+  local category
+  local field
+  local holds
+  local need
+  local -A allowed=()
+  local -A required=()
+  [[ -n "${ares_type["$behaviour"]:-}" ]] || return 0
+  ares_check_type "$behaviour" map
+  if [[ "$ares_version" == "$ARES_POLICY_VERSION_ONE" ]]; then
+    ares_check_keys "$behaviour" "" ""
+    return 0
+  fi
+  while read -r category field holds need; do
+    allowed["$category"]+="${allowed["$category"]:+ }${field}"
+    [[ "$need" != "required" ]] || required["$category"]+=" ${field}"
+  done <<< "$ARES_BEHAVIOUR_FIELDS"
+  ares_check_keys "$behaviour" "${!allowed[*]}" ""
+  for category in ${ares_keys["$behaviour"]:-}; do
+    ares_check_type "${behaviour}.${category}" map
+    ares_check_keys "${behaviour}.${category}" "${allowed["$category"]}" "${required["$category"]:-}"
+  done
+  while read -r category field holds need; do
+    [[ -n "${ares_type["${behaviour}.${category}.${field}"]:-}" ]] || continue
+    ares_check_behaviour_field "${behaviour}.${category}.${field}" "$holds"
+  done <<< "$ARES_BEHAVIOUR_FIELDS"
+}
+
 # Refuses the fields of the supervised code that grant nothing at the operating-system level when
 # their structure is not the schema's: the package and the main class, absent, null or text; the
-# test classes, a list of text; the test behaviour, absent or an empty mapping; and the resource
-# accesses, a mapping of the six lists. Their values are not checked against a language's naming
-# rules, which Ares checks itself. Assumes it runs inside a reader that loaded the records, and that
-# it is called plainly, so that a refusal ends the run.
+# test classes, a list of text; the test behaviour; and the resource accesses, a mapping of the six
+# lists, to which version 2 adds the optional one of listeners. Their values are not checked against a
+# language's naming rules, which Ares checks itself. Assumes it runs inside a reader that loaded the
+# records and set ares_version, and that it is called plainly, so that a refusal ends the run.
 ares_check_supervised_code() {
   local field
-  local index
-  local tests="${ARES_SUPERVISED}.theFollowingClassesAreTestClasses"
-  local behaviour="${ARES_SUPERVISED}.theFollowingTestBehaviorIsConfigured"
+  local accesses="$ARES_ACCESS_KEYS"
   for field in theSupervisedCodeUsesTheFollowingPackage theMainClassInsideThisPackageIs; do
     field="${ARES_SUPERVISED}.${field}"
     if [[ -n "${ares_type["$field"]:-}" && "${ares_type["$field"]}" != "null" ]]; then
       ares_check_text "$field" no-placeholder
     fi
   done
-  ares_check_type "$tests" seq
-  for (( index = 0; index < ares_count["$tests"]; index++ )); do
-    ares_check_text "${tests}[${index}]" no-placeholder
-  done
-  if [[ -n "${ares_type["$behaviour"]:-}" ]]; then
-    ares_check_type "$behaviour" map
-    ares_check_keys "$behaviour" "" ""
-  fi
+  ares_check_texts "${ARES_SUPERVISED}.theFollowingClassesAreTestClasses" no-placeholder
+  ares_check_test_behaviour "${ARES_SUPERVISED}.theFollowingTestBehaviorIsConfigured"
   ares_check_type "$ARES_ACCESSES" map
-  ares_check_keys "$ARES_ACCESSES" "$ARES_ACCESS_KEYS" "$ARES_ACCESS_KEYS"
-  for field in $ARES_ACCESS_KEYS; do
+  [[ "$ares_version" == "$ARES_POLICY_VERSION_ONE" ]] || accesses+=" ${ARES_LISTENERS_KEY}"
+  ares_check_keys "$ARES_ACCESSES" "$accesses" "$ARES_ACCESS_KEYS"
+  for field in ${ares_keys["$ARES_ACCESSES"]}; do
     ares_check_type "${ARES_ACCESSES}.${field}" seq
   done
 }
@@ -246,9 +350,133 @@ ares_check_entry() {
   ares_check_keys "$1" "$2" "$2"
 }
 
+# Refuses a port that is not a whole number from the smallest one given to 65535. Takes the port's
+# path and that smallest one. Assumes it runs inside a reader that loaded the records, and that it is
+# called plainly, so that a refusal ends the run.
+ares_check_port() {
+  local path="$1"
+  local smallest="$2"
+  ares_check_type "$path" int
+  if (( ${#ares_value["$path"]} > ARES_PORT_DIGITS )) || (( 10#${ares_value["$path"]} > ARES_LARGEST_PORT || 10#${ares_value["$path"]} < smallest )); then
+    ares_at "$path"
+    refuse_cfg "$(ares_shown "$path") ${ares_value["$path"]@Q} must be a whole number from ${smallest} to ${ARES_LARGEST_PORT}"
+  fi
+}
+
+# Whether the text is an IPv6 address Ares takes: Ares knows fewer places for a closing IPv4 address than
+# is_ipv6_literal does. Assumes it runs where is_ipv6_literal is defined.
+is_ares_ipv6_literal() {
+  local text="$1"
+  local before_ipv4='(::(ffff(:0{1,4})?:)?|([[:xdigit:]]{1,4}:){1,4}:|([[:xdigit:]]{1,4}:){6})'
+  is_ipv6_literal "$text" || return 1
+  [[ "$text" != *.* || "$text" =~ ^${before_ipv4}[[:digit:].]+$ ]]
+}
+
+# Refuses the host of a version 2 network entry that is not one Ares takes: "*", an address, or a host
+# name of labels of at most 63 characters, 253 in all before a closing dot. Takes the host's path.
+# Assumes it runs inside a reader that loaded the records, after ares_check_text took the host, and
+# that it is called plainly, so that a refusal ends the run.
+ares_check_connection_host() {
+  local host="${ares_value["$1"]}"
+  local bare="${host%.}"
+  local label='[[:alnum:]]([[:alnum:]-]{0,61}[[:alnum:]])?'
+  local LC_ALL=C
+  if [[ "$host" == "*" ]] || is_ipv4_literal "$host" || is_ares_ipv6_literal "$host"; then
+    return 0
+  fi
+  if [[ "$host" =~ ^${label}(\.${label})*\.?$ && ! "$host" =~ ^([[:digit:]]+\.){3}[[:digit:]]+\.?$ ]] && (( ${#bare} <= 253 )); then
+    return 0
+  fi
+  ares_at "$1"
+  refuse_cfg "$(ares_shown "$1") ${host@Q} is neither localhost, an IPv4 or IPv6 address, '*' nor a host name"
+}
+
+# Refuses an address a listener accepts connections from that is neither an IPv4 or IPv6 address nor
+# one with a prefix length, written as Ares takes it. Takes its path. Assumes it runs inside a reader
+# that loaded the records, and that it is called plainly, so that a refusal ends the run.
+ares_check_source() {
+  local path="$1"
+  local source
+  local address
+  local prefix="0"
+  local longest=128
+  ares_check_text "$path" no-placeholder
+  source="${ares_value["$path"]}"
+  address="${source%%/*}"
+  [[ "$source" != */* ]] || prefix="${source#*/}"
+  ! is_ipv4_literal "$address" || longest=32
+  if { is_ipv4_literal "$address" || is_ares_ipv6_literal "$address"; } && [[ "$prefix" =~ ^(0|[123456789][0123456789]{0,2})$ ]] && (( prefix <= longest )); then
+    return 0
+  fi
+  ares_at "$path"
+  refuse_cfg "$(ares_shown "$path") ${source@Q} is neither an IPv4 or IPv6 address nor a range of them such as 192.0.2.0/24"
+}
+
+# Refuses a listener entry that opens a port to other machines in a way that cannot hold: one with only
+# one of the two keys, where an empty list of addresses counts as none, as in Ares; one that exposes a
+# port the system picks; and an exposed port some entry listens on, or that stands before two different
+# ports. Takes the list's path and the entry's index. Assumes it runs inside a reader that loaded the
+# records, after the types of every entry were checked, and that it is called plainly, so that a
+# refusal ends the run.
+ares_check_exposure() {
+  local list="$1"
+  local entry="${list}[$2]"
+  local exposed="${ares_value["${entry}.exposeOnThePort"]:-}"
+  local listened="${ares_value["${entry}.listenOnThePort"]}"
+  local index
+  ares_at "$entry"
+  if [[ -z "$exposed" ]]; then
+    (( ${ares_count["${entry}.acceptConnectionsFrom"]:-0} == 0 )) || refuse_cfg "$(ares_shown "$entry") has acceptConnectionsFrom but no exposeOnThePort; write both or neither"
+    return 0
+  fi
+  if (( ${ares_count["${entry}.acceptConnectionsFrom"]:-0} == 0 )); then
+    refuse_cfg "$(ares_shown "$entry") has exposeOnThePort but names no address in acceptConnectionsFrom; write both or neither"
+  fi
+  ares_at "${entry}.exposeOnThePort"
+  if [[ "$listened" == "0" ]]; then
+    refuse_cfg "$(ares_shown "$entry") exposes a port the system picks, as listenOnThePort is 0; name the port the code listens on"
+  fi
+  for (( index = 0; index < ares_count["$list"]; index++ )); do
+    if [[ "${ares_value["${list}[${index}].listenOnThePort"]}" == "$exposed" ]]; then
+      refuse_cfg "exposeOnThePort ${exposed} is also a listenOnThePort, so the code could take the port itself; expose another port"
+    fi
+    if [[ "${ares_value["${list}[${index}].exposeOnThePort"]:-}" == "$exposed" && "${ares_value["${list}[${index}].listenOnThePort"]}" != "$listened" ]]; then
+      refuse_cfg "exposeOnThePort ${exposed} stands before two different ports; expose each listenOnThePort on a port of its own"
+    fi
+  done
+}
+
+# Refuses every listener entry whose structure, type or combination of keys is not the schema's. The
+# list may be absent, which version 1 always is. Assumes it runs inside a reader that loaded the
+# records, and that it is called plainly, so that a refusal ends the run.
+ares_check_listener_entries() {
+  local list="${ARES_ACCESSES}.${ARES_LISTENERS_KEY}"
+  local entry
+  local index
+  local item
+  for (( index = 0; index < ${ares_count["$list"]:-0}; index++ )); do
+    entry="${list}[${index}]"
+    ares_check_type "$entry" map
+    ares_check_keys "$entry" "$ARES_LISTENER_KEYS" "$ARES_LISTENER_REQUIRED"
+    ares_check_port "${entry}.listenOnThePort" 0
+    if [[ -n "${ares_type["${entry}.exposeOnThePort"]:-}" ]]; then
+      ares_check_port "${entry}.exposeOnThePort" "$ARES_SMALLEST_EXPOSED_PORT"
+    fi
+    if [[ -n "${ares_type["${entry}.acceptConnectionsFrom"]:-}" ]]; then
+      ares_check_type "${entry}.acceptConnectionsFrom" seq
+      for (( item = 0; item < ares_count["${entry}.acceptConnectionsFrom"]; item++ )); do
+        ares_check_source "${entry}.acceptConnectionsFrom[${item}]"
+      done
+    fi
+  done
+  for (( index = 0; index < ${ares_count["$list"]:-0}; index++ )); do
+    ares_check_exposure "$list" "$index"
+  done
+}
+
 # Refuses every entry of the resource lists whose structure or type is not the schema's: a file
-# entry's path and five booleans, a network entry's host, its port from 0 to 65535 and three
-# booleans, a command as text or as a mapping of the command and its arguments, a thread entry's
+# entry's path and five booleans, a network entry's host, its port from 0 to 65535 and, in version 1,
+# three booleans, a listener entry, a command as text or as a mapping of the command and its arguments, a thread entry's
 # number and class, a package entry's name, and a timeout of at least one millisecond. Assumes it
 # runs inside a reader that loaded the records, and that it is called plainly, so that a refusal
 # ends the run.
@@ -258,6 +486,8 @@ ares_check_resource_entries() {
   local index
   local item
   local key
+  local network_keys="$ARES_CONNECTION_KEYS"
+  [[ "$ares_version" != "$ARES_POLICY_VERSION_ONE" ]] || network_keys="$ARES_NETWORK_KEYS"
   list="${ARES_ACCESSES}.regardingFileSystemInteractions"
   for (( index = 0; index < ares_count["$list"]; index++ )); do
     entry="${list}[${index}]"
@@ -270,17 +500,18 @@ ares_check_resource_entries() {
   list="${ARES_ACCESSES}.regardingNetworkConnections"
   for (( index = 0; index < ares_count["$list"]; index++ )); do
     entry="${list}[${index}]"
-    ares_check_entry "$entry" "$ARES_NETWORK_KEYS"
+    ares_check_entry "$entry" "$network_keys"
     ares_check_text "${entry}.onTheHost" no-placeholder
-    ares_check_type "${entry}.onThePort" int
-    if (( ${#ares_value["${entry}.onThePort"]} > ARES_PORT_DIGITS )) || (( 10#${ares_value["${entry}.onThePort"]} > ARES_LARGEST_PORT )); then
-      ares_at "${entry}.onThePort"
-      refuse_cfg "$(ares_shown "${entry}.onThePort") ${ares_value["${entry}.onThePort"]@Q} must be a whole number from 0 to ${ARES_LARGEST_PORT}"
+    ares_check_port "${entry}.onThePort" 0
+    if [[ "$ares_version" == "$ARES_POLICY_VERSION_TWO" ]]; then
+      ares_check_connection_host "${entry}.onTheHost"
+    else
+      for key in openConnections sendData receiveData; do
+        ares_check_type "${entry}.${key}" bool
+      done
     fi
-    for key in openConnections sendData receiveData; do
-      ares_check_type "${entry}.${key}" bool
-    done
   done
+  ares_check_listener_entries
   list="${ARES_ACCESSES}.regardingCommandExecutions"
   for (( index = 0; index < ares_count["$list"]; index++ )); do
     entry="${list}[${index}]"
@@ -327,6 +558,7 @@ ares_check_resource_entries() {
 # a refusal ends the run. PARSE_LOCATION is left empty.
 ares_read_configuration_name() {
   local ares_file="$1"
+  local ares_version=""
   local records
   local -A ares_type=()
   local -A ares_value=()
@@ -655,37 +887,41 @@ ares_map_file_entry() {
 # Sets ares_rule to the [connect] line one network entry becomes, or refuses the entry: localhost,
 # an IPv4 or an IPv6 address with a port, or for a loopback address with port 0 every port, a host
 # name or "*" with a port, each as a .cfg line would write it, so that append_connect_rule judges it
-# as it judges one. A host name ending in a dot, any host but loopback with port 0, and anything
-# Ares's host pattern does not admit are refused here, where the entry's line is known. Takes the
-# host and the port. Assumes PARSE_LOCATION names the entry's line and that it is called plainly,
-# so that a refusal ends the run.
+# as it judges one. A host name ending in a dot, any host but loopback with port 0 unless the third
+# argument is "every-port", and anything Ares's host pattern does not admit are refused here, where
+# the entry's line is known. Takes the host, the port and that optional word, which a version 2 entry
+# gives. Assumes PARSE_LOCATION names the entry's line and that it is called plainly, so that a
+# refusal ends the run.
 ares_network_rule_line() {
   local host="$1"
   local port="$2"
   local every=0
-  [[ "$port" != "0" ]] || every=1
+  local refused=0
+  if [[ "$port" == "0" ]]; then
+    every=1
+    port="*"
+    [[ "${3:-}" == "every-port" ]] || refused=1
+  fi
   if [[ "$host" == "localhost" ]]; then
     if (( every )); then ares_rule="allow localhost"; else ares_rule="allow localhost:${port}"; fi
   elif is_ipv4_literal "$host" || is_ipv6_literal "$host"; then
-    if (( every )) && ! is_loopback_host "$host"; then
+    if (( refused )) && ! is_loopback_host "$host"; then
       refuse_cfg "onTheHost ${host@Q} with onThePort 0 would permit every port of a host other than loopback; name the port"
     fi
     if is_ipv6_literal "$host"; then
       if (( every )); then ares_rule="allow [${host}]"; else ares_rule="allow [${host}]:${port}"; fi
-    elif (( every )); then
-      ares_rule="allow ${host}:*"
     else
       ares_rule="allow ${host}:${port}"
     fi
   elif [[ "$host" == "*" ]]; then
-    if (( every )); then
+    if (( refused )); then
       refuse_cfg "onTheHost '*' with onThePort 0 would permit every host on every port; name the port"
     fi
     ares_rule="allow *:${port}"
   elif [[ "$host" == *. ]]; then
     refuse_cfg "onTheHost ${host@Q} ends in a dot; drop the dot, since the egress broker compares host names without it"
   elif [[ "$host" =~ $ARES_HOST_NAME_PATTERN ]]; then
-    if (( every )); then
+    if (( refused )); then
       refuse_cfg "onTheHost ${host@Q} with onThePort 0 would permit every port of a host other than loopback; name the port"
     fi
     ares_rule="allow ${host}:${port}"
@@ -694,8 +930,30 @@ ares_network_rule_line() {
   fi
 }
 
-# Maps one network entry: all three flags true becomes the entry's [connect] rule twice, once for
-# TCP and once for UDP, since Ares's connect covers stream and datagram sockets; all three false
+# Writes the [connect] rule of one network entry twice, once for TCP and once for UDP, since Ares's
+# connect covers stream and datagram sockets, and counts the entry. Takes the entry's path, the rules
+# file and, for an entry whose port 0 means every port of any host, "every-port". Assumes it runs
+# inside parse_ares_policy, and that it is called plainly, so that a refusal ends the run.
+ares_write_connect_rules() {
+  local entry="$1"
+  local net="$2"
+  local host="${ares_value["${entry}.onTheHost"]}"
+  local port="${ares_value["${entry}.onThePort"]}"
+  local ports="port ${port}"
+  local ares_rule=""
+  ares_at "$entry"
+  ares_network_rule_line "$host" "$port" "${3:-}"
+  [[ "$port" != "0" ]] || ports="every port"
+  if [[ "$host" == "*" ]]; then
+    _log "NOTICE: $(ares_shown "$entry") in ${ares_file@Q} permits every host on ${ports}, over TCP and UDP."
+  fi
+  append_connect_rule "$ares_rule" "$net"
+  append_connect_rule "${ares_rule} udp" "$net"
+  ares_network_entries=$(( ares_network_entries + 1 ))
+}
+
+# Maps one network entry. In version 2 the entry is the grant, and its port 0 means every port of any
+# host. In version 1 all three flags true becomes the entry's [connect] rules; all three false
 # becomes nothing; any other combination is refused, because Phobos cannot let a connection be
 # opened while forbidding sending or receiving on it, and granting the connection would permit more
 # than the policy states. Takes the entry's path and the rules file. Assumes it runs inside
@@ -703,15 +961,16 @@ ares_network_rule_line() {
 ares_map_network_entry() {
   local entry="$1"
   local net="$2"
-  local open="${ares_value["${entry}.openConnections"]}"
-  local send="${ares_value["${entry}.sendData"]}"
-  local receive="${ares_value["${entry}.receiveData"]}"
-  local host="${ares_value["${entry}.onTheHost"]}"
-  local port="${ares_value["${entry}.onThePort"]}"
-  local ares_rule=""
+  local open="${ares_value["${entry}.openConnections"]:-}"
+  local send="${ares_value["${entry}.sendData"]:-}"
+  local receive="${ares_value["${entry}.receiveData"]:-}"
   local granted=""
   local withheld=""
   local flag
+  if [[ "$ares_version" == "$ARES_POLICY_VERSION_TWO" ]]; then
+    ares_write_connect_rules "$entry" "$net" every-port
+    return 0
+  fi
   [[ "$open$send$receive" != "falsefalsefalse" ]] || return 0
   ares_at "$entry"
   if [[ "$open$send$receive" != "truetruetrue" ]]; then
@@ -720,13 +979,32 @@ ares_map_network_entry() {
     done
     refuse_cfg "$(ares_shown "$entry") grants${granted} but not${withheld}, and Phobos cannot let a connection be opened while forbidding sending or receiving on it; grant all three or none"
   fi
-  ares_network_rule_line "$host" "$port"
-  if [[ "$host" == "*" ]]; then
-    _log "NOTICE: $(ares_shown "$entry") in ${ares_file@Q} permits every host on port ${port}, over TCP and UDP."
-  fi
-  append_connect_rule "$ares_rule" "$net"
-  append_connect_rule "${ares_rule} udp" "$net"
-  ares_network_entries=$(( ares_network_entries + 1 ))
+  ares_write_connect_rules "$entry" "$net"
+}
+
+# Maps one listener entry: its port becomes a [bind] rule for TCP and one for UDP, port 0 included,
+# which means a port the system picks in both formats. A port it exposes becomes one [accept] rule
+# with every address it accepts, which is for TCP alone, as [accept] is. Takes the entry's path, the
+# bind rules file and the accept rules file. Assumes it runs inside parse_ares_policy after
+# ares_check_listener_entries, and that it is called plainly, so that a refusal ends the run.
+ares_map_listener_entry() {
+  local entry="$1"
+  local bind="$2"
+  local accept="$3"
+  local port="${ares_value["${entry}.listenOnThePort"]}"
+  local exposed="${ares_value["${entry}.exposeOnThePort"]:-}"
+  local sources=""
+  local item
+  ares_at "$entry"
+  append_bind_rule "allow ${port}" "$bind"
+  append_bind_rule "allow ${port} udp" "$bind"
+  ares_listener_entries=$(( ares_listener_entries + 1 ))
+  [[ -n "$exposed" ]] || return 0
+  for (( item = 0; item < ares_count["${entry}.acceptConnectionsFrom"]; item++ )); do
+    sources+="${sources:+, }${ares_value["${entry}.acceptConnectionsFrom[${item}]"]}"
+  done
+  append_accept_rule "expose ${exposed} to ${port} from ${sources}" "$accept"
+  ares_exposed_entries=$(( ares_exposed_entries + 1 ))
 }
 
 # Whether the first whole number is smaller than the second, compared as digit strings so that
@@ -789,25 +1067,35 @@ ares_map_timeouts() {
 }
 
 # Prints the one line every imported file gets: what was imported, what the base already covered,
-# and what Phobos does not enforce. Takes nothing. Assumes it runs inside parse_ares_policy.
+# and what Phobos does not enforce. A version 2 file's line also counts its listeners and the
+# categories of its test behaviour. Takes nothing. Assumes it runs inside parse_ares_policy.
 ares_report_summary() {
   local commands="${ares_count["${ARES_ACCESSES}.regardingCommandExecutions"]}"
   local threads="${ares_count["${ARES_ACCESSES}.regardingThreadCreations"]}"
   local packages="${ares_count["${ARES_ACCESSES}.regardingPackageImports"]}"
-  _log "Ares 2 policy ${ares_file@Q} (${LANGUAGE_CONFIGURATION_NAME}): file system rows imported: ${ares_rows}; network entries imported, each as a TCP and a UDP rule: ${ares_network_entries}; file system rows already covered by the base policy: ${ares_skipped}, for which Phobos adds nothing, as their narrower intent is enforced by Ares inside the JVM, not by Phobos; ${ares_timeout_text}; not enforced by Phobos: command entries ${commands}, thread entries ${threads}, package entries ${packages}, and the test-class exemption, since test classes get no exemption from Phobos."
+  local listeners=""
+  local behaviour=""
+  local -a categories=()
+  if [[ "$ares_version" == "$ARES_POLICY_VERSION_TWO" ]]; then
+    read -ra categories <<< "${ares_keys["${ARES_SUPERVISED}.theFollowingTestBehaviorIsConfigured"]:-}"
+    listeners=" network listener entries imported, each as a TCP and a UDP bind: ${ares_listener_entries}, of them exposed to other machines over TCP: ${ares_exposed_entries};"
+    behaviour=", test behaviour categories ${#categories[@]}"
+  fi
+  _log "Ares 2 policy ${ares_file@Q} (${LANGUAGE_CONFIGURATION_NAME}): file system rows imported: ${ares_rows}; network entries imported, each as a TCP and a UDP rule: ${ares_network_entries};${listeners} file system rows already covered by the base policy: ${ares_skipped}, for which Phobos adds nothing, as their narrower intent is enforced by Ares inside the JVM, not by Phobos; ${ares_timeout_text}; not enforced by Phobos: command entries ${commands}, thread entries ${threads}, package entries ${packages}${behaviour}, and the test-class exemption, since test classes get no exemption from Phobos."
 }
 
 # Reads one Ares 2 policy as an exercise configuration. Its file system rows go into the
-# "<right>.paths" files of a fresh directory and its network entries into net.rules, as
-# parse_cfg_policy writes them, and its tightest timeout into PARSED_TIMEOUT. Sets PARSED_FS_DIR,
-# PARSED_NET_FILE, PARSED_BIND_FILE and PARSED_ACCEPT_FILE, which an Ares policy always leaves
-# empty, PARSED_ARES_CONFIGURATION to the configuration it names and PARSED_ARES_SKIPPED to the
+# "<right>.paths" files of a fresh directory, its network entries into net.rules and its listener
+# entries into bind.rules and accept.rules, as parse_cfg_policy writes them, and its tightest timeout
+# into PARSED_TIMEOUT. Sets PARSED_FS_DIR, PARSED_NET_FILE, PARSED_BIND_FILE and PARSED_ACCEPT_FILE,
+# the last two of which a version 1 policy leaves empty, PARSED_ARES_CONFIGURATION to the configuration it names and PARSED_ARES_SKIPPED to the
 # number of rows the base already covered. Takes the policy file, the project root, which may be
 # empty, and the directory the base policies were folded into. Assumes the programming language
 # configuration the policy names was loaded by ares_select_language_configuration, and that it is
 # called plainly, never in a subshell, so that a refusal ends the run.
 parse_ares_policy() {
   local ares_file="$1"
+  local ares_version=""
   local project_root="$2"
   local base_dir="$3"
   local tdir
@@ -824,6 +1112,8 @@ parse_ares_policy() {
   local ares_rows=0
   local ares_skipped=0
   local ares_network_entries=0
+  local ares_listener_entries=0
+  local ares_exposed_entries=0
   local ares_timeout_text=""
   tdir="$(new_parse_directory)"
   for right in ${PHB_FS_RIGHTS}; do
@@ -851,6 +1141,10 @@ parse_ares_policy() {
   list="${ARES_ACCESSES}.regardingNetworkConnections"
   for (( index = 0; index < ares_count["$list"]; index++ )); do
     ares_map_network_entry "${list}[${index}]" "${tdir}/net.rules"
+  done
+  list="${ARES_ACCESSES}.${ARES_LISTENERS_KEY}"
+  for (( index = 0; index < ${ares_count["$list"]:-0}; index++ )); do
+    ares_map_listener_entry "${list}[${index}]" "${tdir}/bind.rules" "${tdir}/accept.rules"
   done
   ares_map_timeouts
   PARSE_LOCATION=""

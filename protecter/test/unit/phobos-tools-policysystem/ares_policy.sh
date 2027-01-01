@@ -2,8 +2,8 @@
 # How an Ares 2 security policy becomes the parsed state a policy cfg gives. Every field the import
 # maps is mapped as the table of the plan says, every field it does not map is checked for its
 # structure, and every element whose translation would widen or narrow the sandbox without saying
-# so is refused with its line. The schema is Ares 2 at commit 18062fca42a5e337ec63b30655497c4071f765f8
-# (ls1intum/Ares2, 2026-10-05), version 1. This suite pins both directions.
+# so is refused with its line. The schema is the one of Ares 2 2.3.0, at commit
+# 39d480749bcf9dd3223cb1053186fc7617b71e04 (ls1intum/Ares2), versions 1 and 2. This suite pins both directions.
 set -uo pipefail
 
 HERE="$(cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -104,6 +104,7 @@ parse_result() {
   message="$( (ares_select_language_configuration "$HOME_DIR" "$file" && parse_ares_policy "$file" "$root" "$base" \
     && for right in read write create symlink execute delete refer; do printf '%s: %s\n' "$right" "$(tr '\n' ' ' < "${PARSED_FS_DIR}/${right}.paths")"; done \
     && printf 'net: %s\n' "$(tr '\n' ',' < "$PARSED_NET_FILE")" \
+    && printf 'bind: %s\naccept: %s\n' "$(tr '\n' ',' < "$PARSED_BIND_FILE")" "$(tr '\n' ',' < "$PARSED_ACCEPT_FILE")" \
     && printf 'timeout: %s\nskipped: %s\nconfiguration: %s\n' "$PARSED_TIMEOUT" "$PARSED_ARES_SKIPPED" "$PARSED_ARES_CONFIGURATION") 2>&1)"
   local status=$?
   if (( status == 0 )); then printf '%s' "$message"; else printf '%s|%s' "$status" "$message"; fi
@@ -119,6 +120,7 @@ result="$(example_policy | parse_result)"
 check "readAllFiles on a relative path reads it below the project root" "${PROJ}/allowed.txt " "$(field read "$result")"
 check "nothing else is written for it" "" "$(field write "$result")$(field create "$result")$(field symlink "$result")$(field execute "$result")$(field delete "$result")$(field refer "$result")"
 check "a granted network entry becomes a TCP and a UDP rule" "www.example.com 80,www.example.com 80 udp," "$(field net "$result")"
+check "and version 1 grants no listener" "" "$(field bind "$result")$(field accept "$result")"
 check "120000 ms becomes 120.000 s" "120.000" "$(field timeout "$result")"
 check "the configuration it names is recorded" "TEST_CONFIGURATION" "$(field configuration "$result")"
 summary="$( (ares_select_language_configuration "$HOME_DIR" "${WORK}/policy.yaml" && parse_ares_policy "${WORK}/policy.yaml" "$PROJ" "") 2>&1 >/dev/null)"
@@ -202,8 +204,9 @@ if [[ "$star_summary" == *"permits every host on port 443, over TCP and UDP"* ]]
 
 echo "== refused =="
 for case in \
-  'thisPolicyFileCompliesToThePolicyVersion: 1|thisPolicyFileCompliesToThePolicyVersion: 2|exactly 1' \
-  'thisPolicyFileCompliesToThePolicyVersion: 1|thisPolicyFileCompliesToThePolicyVersion: "1"|exactly 1' \
+  'thisPolicyFileCompliesToThePolicyVersion: 1|thisPolicyFileCompliesToThePolicyVersion: 3|exactly 1 or 2' \
+  'thisPolicyFileCompliesToThePolicyVersion: 1|thisPolicyFileCompliesToThePolicyVersion: 2|unknown key '"'"'openConnections'"'" \
+  'thisPolicyFileCompliesToThePolicyVersion: 1|thisPolicyFileCompliesToThePolicyVersion: "1"|exactly 1 or 2' \
   'thisPolicyFileCompliesToThePolicyVersion: 1|thisPolicyFileCompliesToThePolicyVersion: 1\nextra: 1|unknown key' \
   '    regardingTimeouts:|    regardingTimeoutz:|unknown key' \
   '        readAllFiles: true|        readAllFiles: "true"|must be true or false' \
@@ -260,6 +263,159 @@ for flag in overwriteAllFiles createAllFiles deleteAllFiles; do
     bad "a missing path granted only ${flag} is refused, never created" "status ${PHB_EPOLICY}" "$result"
   fi
 done
+
+echo "== version 2 =="
+# The example policy in version 2: the network entry has no flag, and the text given stands after the network list.
+version_two() {
+  example_policy | sed '/^        openConnections: /d; /^        sendData: /d; /^        receiveData: /d; s/PolicyVersion: 1$/PolicyVersion: 2/' \
+    | while IFS= read -r line; do
+        [[ "$line" != "    regardingCommandExecutions:" || -z "${1:-}" ]] || printf '%b\n' "$1"
+        printf '%s\n' "$line"
+      done
+}
+# version_two with a test behaviour, whose lines are given without the four spaces they are indented by.
+version_two_behaviour() {
+  version_two | while IFS= read -r line; do
+    if [[ "$line" == "  theFollowingTestBehaviorIsConfigured: {}" ]]; then
+      printf '  theFollowingTestBehaviorIsConfigured:\n%b\n' "$1" | sed '2,$s/^/    /'
+    else
+      printf '%s\n' "$line"
+    fi
+  done
+}
+# granted TITLE RESULT NET BIND ACCEPT: the result holds exactly these network, bind and accept rules.
+granted() {
+  check "$1" "net ${3}|bind ${4}|accept ${5}|timeout 120.000" "net $(field net "$2")|bind $(field bind "$2")|accept $(field accept "$2")|timeout $(field timeout "$2")"
+}
+# refused_saying TITLE RESULT NEEDLE: the result is a refusal with PHB-EPOLICY that says so and names a line.
+refused_saying() {
+  if [[ "${2%%|*}" == "${PHB_EPOLICY}" && "${2#*|}" == *"$3"* && "${2#*|}" == *"policy.yaml', line "* ]]; then ok "refused, saying '$3': $1"; else bad "refused, saying '$3': $1" "status ${PHB_EPOLICY}" "$2"; fi
+}
+WEB="www.example.com 80,www.example.com 80 udp,"
+LISTENERS='    regardingNetworkListeners:'
+granted "an entry is the grant, and a list of listeners that is left out grants nothing" "$(version_two | parse_result)" "$WEB" "" ""
+granted "and neither does an empty one" "$(version_two "${LISTENERS} []" | parse_result)" "$WEB" "" ""
+result="$(version_two | sed '/^      - onTheHost: /d; /^        onThePort: /d; s/^    regardingNetworkConnections:$/    regardingNetworkConnections: []/' | parse_result)"
+granted "an empty list of connections grants nothing" "$result" "" "" ""
+for case in "example.org|443|example.org 443" "example.org|0|example.org *" "database|0|database *" "localhost|0|localhost *" "10.0.0.1|0|10.0.0.1 *" "2001:db8::1|0|2001:db8::1 *" \
+  "2001:db8::1|443|2001:db8::1 443" "*|443|* 443" "*|0|* *"; do
+  IFS='|' read -r host port want <<< "$case"
+  result="$(version_two | sed "s/\"www.example.com\"/\"${host}\"/; s/onThePort: 80/onThePort: ${port}/" | parse_result)"
+  granted "${host} with port ${port}" "$result" "${want},${want} udp," "" ""
+done
+version_two | sed 's/"www.example.com"/"*"/; s/onThePort: 80/onThePort: 0/' > "${WORK}/star.yaml"
+summary="$( (ares_select_language_configuration "$HOME_DIR" "${WORK}/star.yaml" && parse_ares_policy "${WORK}/star.yaml" "$PROJ" "") 2>&1 >/dev/null)"
+if [[ "$summary" == *"NOTICE: "*"permits every host on every port, over TCP and UDP"* ]]; then ok "every host on every port is imported with a notice"; else bad "every host on every port is imported with a notice" "a notice" "$summary"; fi
+granted "a listener is a [bind] rule for TCP and UDP, and no [accept]" "$(version_two "${LISTENERS}\n      - listenOnThePort: 8080" | parse_result)" "$WEB" "* 8080,* 8080 udp," ""
+granted "a listener on port 0 is a port the system picks, not every port" "$(version_two "${LISTENERS}\n      - listenOnThePort: 0" | parse_result)" "$WEB" "* 0,* 0 udp," ""
+granted "an empty list of addresses counts as none, as in Ares" "$(version_two "${LISTENERS}\n      - listenOnThePort: 8080\n        acceptConnectionsFrom: []" | parse_result)" "$WEB" "* 8080,* 8080 udp," ""
+EXPOSED="${LISTENERS}\n      - listenOnThePort: 8080\n        exposeOnThePort: 18080\n        acceptConnectionsFrom:\n          - \"198.51.100.0/24\""
+granted "an exposed listener is an [accept] rule for each address, for TCP only" "$(version_two "${EXPOSED}\n          - \"2001:db8::/32\"\n          - \"192.0.2.7\"" | parse_result)" \
+  "$WEB" "* 8080,* 8080 udp," "18080 8080 198.51.100.0/24,18080 8080 2001:db8::/32,18080 8080 192.0.2.7,"
+granted "two entries for one port and one exposed port add up their addresses" "$(version_two "${EXPOSED}\n      - listenOnThePort: 8080\n        exposeOnThePort: 18080\n        acceptConnectionsFrom:\n          - \"::1/128\"" | parse_result)" \
+  "$WEB" "* 8080,* 8080 udp,* 8080,* 8080 udp," "18080 8080 198.51.100.0/24,18080 8080 ::1/128,"
+for port in 1024 65535; do
+  granted "the exposed port ${port} is within the range" "$(version_two "${EXPOSED/18080/$port}" | parse_result)" "$WEB" "* 8080,* 8080 udp," "${port} 8080 198.51.100.0/24,"
+done
+version_two "${EXPOSED}\n      - listenOnThePort: 0" > "${WORK}/listeners.yaml"
+summary="$( (ares_select_language_configuration "$HOME_DIR" "${WORK}/listeners.yaml" && parse_ares_policy "${WORK}/listeners.yaml" "$PROJ" "") 2>&1 >/dev/null)"
+for needle in "network listener entries imported, each as a TCP and a UDP bind: 2, of them exposed to other machines over TCP: 1" "package entries 1, test behaviour categories 0"; do
+  if [[ "$summary" == *"$needle"* ]]; then ok "the summary line says: ${needle}"; else bad "the summary line says: ${needle}" "$needle" "$summary"; fi
+done
+
+for flag in openConnections sendData receiveData; do
+  for value in true false; do
+    refused_saying "the flag ${flag}: ${value}" "$(version_two | sed "s/^        onThePort: 80$/&\n        ${flag}: ${value}/" | parse_result)" "unknown key '${flag}'"
+  done
+done
+for case in "onThePort: 80|onThePort: \"80\"|whole number" "onThePort: 80|onThePort: 65536|from 0 to 65535" "onThePort: 80|onThePort: 100000|from 0 to 65535" "onThePort: 80|onThePort: null|whole number" \
+  "\"www.example.com\"|\"example.org.\"|drop the dot" "\"www.example.com\"|\"*.example.org\"|neither" "\"www.example.com\"|\"\"|must not be empty" "\"www.example.com\"|\"1.2.3\"|not a valid address"; do
+  IFS='|' read -r from to needle <<< "$case"
+  refused_saying "$to" "$(version_two | sed "s/${from}/${to}/" | parse_result)" "$needle"
+done
+LABEL="$(printf 'a%.0s' {1..63})"
+granted "a label of 63 characters" "$(version_two | sed "s/\"www.example.com\"/\"${LABEL}.org\"/" | parse_result)" "${LABEL}.org 80,${LABEL}.org 80 udp," "" ""
+for host in "${LABEL}a.org" "${LABEL}.${LABEL}.${LABEL}.${LABEL}" ::1234:192.0.2.1 example..org -a.org a-.org 256.0.0.1 "a b"; do
+  refused_saying "the host '${host}'" "$(version_two | sed "s/\"www.example.com\"/\"${host}\"/" | parse_result)" "neither localhost, an IPv4 or IPv6 address"
+done
+refused_saying "a network entry without its port" "$(version_two | sed '/^        onThePort: 80$/d' | parse_result)" "has no key 'onThePort'"
+for case in ":|must be a list" ": 8080|must be a list" ":\n      - 8080|must be a mapping" ":\n      - exposeOnThePort: 18080|has no key 'listenOnThePort'" \
+  ":\n      - listenOnThePort: \"8080\"|whole number" ":\n      - listenOnThePort: 65536|from 0 to 65535" ":\n      - listenOnThePort: null|whole number" \
+  ":\n      - listenOnThePort: 8080\n        onTheHost: \"localhost\"|unknown key 'onTheHost'"; do
+  refused_saying "${case%|*}" "$(version_two "${LISTENERS%:}${case%|*}" | parse_result)" "${case##*|}"
+done
+for case in "exposeOnThePort: 18080|exposeOnThePort: 1023|from 1024 to 65535" "exposeOnThePort: 18080|exposeOnThePort: 65536|from 1024 to 65535" "exposeOnThePort: 18080|exposeOnThePort: null|whole number" \
+  "exposeOnThePort: 18080|exposeOnThePort: \"18080\"|whole number" "exposeOnThePort: 18080|exposeOnThePort: 8080|is also a listenOnThePort" "listenOnThePort: 8080|listenOnThePort: 0|a port the system picks" \
+  "        exposeOnThePort: 18080\\\\n||has acceptConnectionsFrom but no exposeOnThePort" "acceptConnectionsFrom:.*|acceptConnectionsFrom: []|names no address in acceptConnectionsFrom" \
+  "\\\\n        acceptConnectionsFrom:.*||names no address in acceptConnectionsFrom" "acceptConnectionsFrom:.*|acceptConnectionsFrom:|must be a list" "acceptConnectionsFrom:.*|acceptConnectionsFrom: \"192.0.2.1\"|must be a list"; do
+  IFS='|' read -r from to needle <<< "$case"
+  refused_saying "an exposed listener with '${to:-one key left out}'" "$(version_two "$(sed "s/${from}/${to}/" <<< "$EXPOSED")" | parse_result)" "$needle"
+done
+for source in localhost example.org '*' 192.0.2.0/33 192.0.2.0/ 192.0.2.0/024 192.0.2.0/24/8 192.0.2 256.0.0.1 010.0.0.1 2001:db8::/129 2001:db8:::1 '192.0.2.1, 192.0.2.2' 'fe80::1%eth0' ::1234:192.0.2.1 2001:db8::1:192.0.2.1; do
+  refused_saying "connections from '${source}'" "$(version_two "${EXPOSED/198.51.100.0\/24/$source}" | parse_result)" "neither an IPv4 or IPv6 address nor a range"
+done
+for source in 0.0.0.0/0 ::/0 192.0.2.0/32 ::1/128 ::ffff:192.0.2.0/120 64:ff9b::192.0.2.1 2001:DB8:0:0:0:0:192.0.2.1; do
+  granted "connections from '${source}'" "$(version_two "${EXPOSED/198.51.100.0\/24/$source}" | parse_result)" "$WEB" "* 8080,* 8080 udp," "18080 8080 ${source},"
+done
+refused_saying "a number for an address" "$(version_two "${EXPOSED/\"198.51.100.0\/24\"/7}" | parse_result)" "must be text"
+refused_saying "a port another entry listens on, exposed" "$(version_two "${EXPOSED}\n      - listenOnThePort: 18080" | parse_result)" "exposeOnThePort 18080 is also a listenOnThePort"
+refused_saying "one exposed port before two ports" "$(version_two "${EXPOSED}\n      - listenOnThePort: 9090\n        exposeOnThePort: 18080\n        acceptConnectionsFrom:\n          - \"192.0.2.1\"" | parse_result)" "stands before two different ports"
+for value in "" " []"; do
+  refused_saying "listeners${value} in a version 1 file" "$(policy_with '    regardingCommandExecutions:' "${LISTENERS}${value:-\n      - listenOnThePort: 8080}\n    regardingCommandExecutions:" | parse_result)" "unknown key 'regardingNetworkListeners'"
+done
+refused_saying "a version 1 entry without its flags" "$(version_two | sed 's/PolicyVersion: 2$/PolicyVersion: 1/' | parse_result)" "has no key 'openConnections'"
+for version in 0 3 12 '"2"' "'2'" null true; do
+  refused_saying "version ${version}" "$(version_two | sed "s/PolicyVersion: 2$/PolicyVersion: ${version}/" | parse_result)" "exactly 1 or 2"
+done
+for version in 02 2.0 +2 1e0; do
+  result="$(version_two | sed "s/PolicyVersion: 2$/PolicyVersion: ${version}/" | parse_result)"
+  if [[ "${result%%|*}" == "${PHB_EPOLICY}" && "$result" == *"policy.yaml', line 1."* ]]; then ok "refused: version ${version}"; else bad "refused: version ${version}" "status ${PHB_EPOLICY}" "$result"; fi
+done
+refused_saying "no version at all" "$(version_two | sed '1d' | parse_result)" "has no key 'thisPolicyFileCompliesToThePolicyVersion'"
+for version in 1 2; do
+  for key in 'basedOnTheFollowingPresets: []' 'basedOnTheFollowingPresets:\n  - JUNIT' 'extendsThePolicyFile: "parent.yaml"'; do
+    if (( version == 1 )); then text="$(example_policy)"; else text="$(version_two)"; fi
+    refused_saying "${key} in version ${version}" "$(sed "1s/\$/\n${key}/" <<< "$text" | parse_result)" "${key%%:*} builds this policy on another one"
+  done
+done
+
+echo "== the test behaviour of version 2 =="
+BEHAVIOUR='regardingTheStrictTimeoutForTheTestCases:
+  theStrictTimeoutIs: "2 SECONDS"
+  theGracePeriodIs: "200 MILLISECONDS"
+regardingTheOutputOfTheTestCases:
+  theOutputIsMirrored: false
+  theMaximumNumberOfOutputCharactersIs: 5000000
+  theInputAndOutputAreManagedBy: CUSTOM
+  theCustomInputAndOutputManagerIs: "org.example.Manager"
+regardingTheFailureFeedbackForTheTestCases:
+  onlyPrivilegedExceptionsAreReported: false
+  theFailureMessageForOtherExceptionsIs: ""
+  theSecurityViolationFeedbackLevelIs: HIGH
+regardingTheVisibilityAndScheduleOfTheTestCases:
+  theDeadlineIs: "2026-12-24 23:59 Europe/Berlin"
+  theDeadlineIsExtendedBy: "36 HOURS"
+  theHiddenTestsAreRunBefore: "2026-11-01 00:00 Europe/Berlin"
+  testsNotListedHereAreHidden: false
+  theFollowingTestsAreHidden:
+    - "org.example.PenguinTest#name"
+  theFollowingTestsArePublic: []'
+granted "every category and field is accepted and grants nothing" "$(version_two_behaviour "$BEHAVIOUR" | parse_result)" "$WEB" "" ""
+summary="$( (ares_select_language_configuration "$HOME_DIR" "${WORK}/policy.yaml" && parse_ares_policy "${WORK}/policy.yaml" "$PROJ" "") 2>&1 >/dev/null)"
+if [[ "$summary" == *"not enforced by Phobos: "*"test behaviour categories 4"* ]]; then ok "and the summary says that Phobos does not enforce them"; else bad "and the summary says that Phobos does not enforce them" "test behaviour categories 4" "$summary"; fi
+granted "a category that requires no field may be empty" "$(version_two_behaviour 'regardingTheOutputOfTheTestCases: {}' | parse_result)" "$WEB" "" ""
+granted "an empty test behaviour is accepted" "$(version_two | parse_result)" "$WEB" "" ""
+granted "and so is an absent one" "$(version_two | sed '/theFollowingTestBehaviorIsConfigured/d' | parse_result)" "$WEB" "" ""
+for case in 'theDeadlineIs:|unknownField:|unknown key' 'regardingTheOutputOfTheTestCases:|regardingTheOutput:|unknown key' '  theStrictTimeoutIs: .*||has no key' '  theDeadlineIs: .*||has no key' \
+  '  testsNotListedHereAreHidden: .*||has no key' '"2 SECONDS"|2|must be text' '"2 SECONDS"|""|must not be empty' 'theOutputIsMirrored: false|theOutputIsMirrored: "false"|must be true or false' \
+  '5000000|"5000000"|whole number' 'theFailureMessageForOtherExceptionsIs: ""|theFailureMessageForOtherExceptionsIs: null|must be text' 'HIGH|null|must be text' \
+  'theFollowingTestsArePublic: \[\]|theFollowingTestsArePublic: "x"|must be a list' '"org.example.PenguinTest#name"|7|must be text' 'testsNotListedHereAreHidden: false|testsNotListedHereAreHidden: null|must be true or false'; do
+  IFS='|' read -r from to needle <<< "$case"
+  text="$(sed "s/^${from}\$/${to}/; t; s/${from}/${to}/" <<< "$BEHAVIOUR" | sed '/^$/d')"
+  refused_saying "a test behaviour with '${to:-no such line as ${from}}'" "$(version_two_behaviour "$text" | parse_result)" "$needle"
+done
+refused_saying "a category without its fields" "$(version_two_behaviour 'regardingTheOutputOfTheTestCases:' | parse_result)" "must be a mapping"
+refused_saying "a test behaviour in a version 1 file" "$(version_two_behaviour "$BEHAVIOUR" | sed 's/PolicyVersion: 2$/PolicyVersion: 1/' | parse_result)" "has no keys here"
 
 echo "== the shapes of the Ares 2 repository's example policies =="
 # The example policies of the Ares 2 repository (examples/ares-exercise-gradle and -maven, at the commit named above),

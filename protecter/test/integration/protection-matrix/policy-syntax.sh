@@ -231,6 +231,9 @@ ares_accepted "an entry that grants nothing" "fs $PM/none -"
 ares_accepted "a loopback network entry with a port" "net 127.0.0.1 80"
 ares_accepted "localhost on every port" "net localhost 0"
 ares_accepted "a timeout" "timeout 30000"
+ares_accepted "a listener, which makes it version 2, and a network entry without flags" "listen 8080" "net 127.0.0.1 80"
+ares_accepted "a listener on a port the system picks" "listen 0"
+ares_accepted "a listener other machines may reach" "listen 8080 18080 192.0.2.0/24"
 # The shipped configuration determines these three from the image: the JDK the java on the PATH belongs to, the password
 # database's home of the user running the suite, and /tmp. An image without a JDK, such as the Python one, cannot determine
 # the first, and a policy that uses it is refused there, which is what the configuration is for; so the first is held to its
@@ -260,7 +263,11 @@ else
     bad "a path that uses the JDK placeholder in an image without a JDK is refused, since it cannot be determined" "$(pm_describe)"
   fi
 fi
-ares_refused "version 2" "PolicyVersion: 1" "PolicyVersion: 2"
+ares_refused "version 3" "PolicyVersion: 1" "PolicyVersion: 3"
+ares_refused "version 2 and the network flags of version 1" "PolicyVersion: 1" "PolicyVersion: 2"
+ares_refused "version 1 and the listeners of version 2" "    regardingCommandExecutions: \\[\\]" "    regardingNetworkListeners:\\n      - listenOnThePort: 8080\\n    regardingCommandExecutions: []"
+ares_refused "a preset to build on" "PolicyVersion: 1" "PolicyVersion: 1\\nbasedOnTheFollowingPresets:\\n  - JUNIT"
+ares_refused "a parent file to build on" "PolicyVersion: 1" "PolicyVersion: 1\\nextendsThePolicyFile: \"parent.yaml\""
 ares_refused "an unknown configuration" "$PM_ARES_CONFIGURATION" "NO_SUCH_CONFIGURATION"
 ares_refused "a boolean spelt yes" "readAllFiles: true" "readAllFiles: yes"
 ares_refused "a quoted port" "onThePort: 80" "onThePort: \"80\""
